@@ -150,7 +150,8 @@ synthaea-ml-record-replay --model-dir DIR --scenario NAME --alerts PATH
 ```
 
 Matches the `alerts.ndjson` of a run of scenario `NAME` against its sidecar
-(`--scenarios-root`, default the `scenarios` sibling checkout's `scenarios/`) and adds the replay
+(`--scenarios-root`, default the `scenarios` sibling checkout's `scenarios/`; the sidecar may sit
+in one of its platform folders) and adds the replay
 to `model_record.json`, replacing an earlier replay of the same scenario in the same environment.
 `--environment` names the machine the scenario ran on (a rig VM); without it, this machine is
 recorded. Prints the outcome and exits 0 whether the replay passed or failed. Exit 1 if the
@@ -195,8 +196,8 @@ parent never appears in the capture, `background` for the host's),
 `reached_expected`: whether the case reached any of the sidecar's techniques, matched as exact
 strings. This is any-of per case, not the scenario replay's `compute_passed` (all expected
 `(technique, rule)` pairs with counts), since a scenario's techniques are spread over its cases.
-`--scenario-dir` defaults to the `scenarios` sibling checkout; every scenario of the run outside
-`odd-parents/` must have its sidecar there. `label` is the training target; `reached_expected`
+`--scenario-dir` defaults to the `scenarios` sibling checkout's `scenarios/`; every scenario of
+the run outside `odd-parents/` must have its sidecar there or in one of its platform folders. `label` is the training target; `reached_expected`
 is a coverage diagnostic computed from the case's own `techniques`, not a target. Logs a summary
 per label and per scenario on stderr. Exits 1 on a missing or unreadable input, or a `run.json`,
 cases file or sidecar it cannot trust: a `run.json` written before per-scenario windows or

@@ -22,8 +22,8 @@ from synthaea_ml.calibration import calibrate_threshold
 from synthaea_ml.training import train_site_rarity as rare
 from synthaea_ml.training.config import CALIBRATION
 
-BEACON = sibling("scenarios", "scenarios", "beacon.yaml")
-pytestmark = needs("scenarios", "scenarios", "beacon.yaml")
+BEACON = sibling("scenarios", "scenarios", "linux", "beacon.yaml")
+pytestmark = needs("scenarios", "scenarios", "linux", "beacon.yaml")
 
 
 def _rarity_columns(n: int, withheld_fraction: float, seed: int) -> np.ndarray:

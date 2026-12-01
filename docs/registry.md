@@ -84,8 +84,8 @@ ships. For each `model.onnx` given, or every `registry/*/*/model.onnx` by defaul
      manifest derives `<name>` ([datasets.md](datasets.md#dataset-names)); its samples file
      (`baseline.jsonl`, `events.jsonl` or `correlation_train.jsonl`) must still match its
      manifest, and the manifest must still carry the hash and sample count the record locked;
-   - each scenario replay's sidecar is looked up as `<scenarios checkout>/scenarios/<name>.yaml`
-     and must still hash to `scenario_yaml_sha256`, and `passed` is recomputed from the recorded
+   - each scenario replay's sidecar is looked up as
+     `<scenarios checkout>/scenarios/<platform>/<name>.yaml` and must still hash to `scenario_yaml_sha256`, and `passed` is recomputed from the recorded
      counts, so an edited `passed` is caught;
    - each robustness card's sidecar is looked up the same way and must still hash to its
      `scenario_yaml_sha256`, so a card computed against a stale scenario set fails. The gate does

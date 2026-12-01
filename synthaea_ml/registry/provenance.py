@@ -27,6 +27,7 @@ from synthaea_ml.registry.records import (
     ScenarioReplayResult,
     compute_passed,
 )
+from synthaea_ml.siblings import find_sidecar
 
 
 def verify_training_record(
@@ -45,12 +46,12 @@ def verify_training_record(
       on-disk baseline's current manifest. Baseline moved → fail. Baseline
       mutated → fail.
     * **Scenario replay provenance** (schema v2): each replay's
-      ``scenario_yaml_sha256`` must still match ``scenarios_root/<name>.yaml``,
-      and the recorded ``passed`` value must agree with a re-computation of
-      the passing criterion (catches a mutated cache).
+      ``scenario_yaml_sha256`` must still match the scenario's sidecar (see
+      ``find_sidecar``), and the recorded ``passed`` value must agree with a
+      re-computation of the passing criterion (catches a mutated cache).
     * **Robustness card provenance**: each card's ``scenario_yaml_sha256`` must
-      still match ``scenarios_root/<name>.yaml``, so a card computed against a
-      stale scenario set fails (issue #48).
+      still match that sidecar, so a card computed against a stale scenario set
+      fails (issue #48).
 
     Args:
         model_dir: The registry version directory.
@@ -59,7 +60,7 @@ def verify_training_record(
             up as ``baselines_root/<name>/``.
         scenarios_root: The directory holding scenario yaml sidecars, e.g.
             ``<root>/scenarios/scenarios/``. Each replay's and each card's
-            ``scenario_name`` is looked up as ``scenarios_root/<name>.yaml``.
+            ``scenario_name`` is looked up there with ``find_sidecar``.
 
     Raises:
         FileNotFoundError: If the model record itself, any referenced
@@ -191,8 +192,8 @@ def verify_scenario_replay(
 
     Two checks:
 
-    * ``scenario_yaml_sha256`` matches the current content hash of
-      ``scenarios_root/<scenario_name>.yaml``.
+    * ``scenario_yaml_sha256`` matches the current content hash of the
+      scenario's sidecar under ``scenarios_root``.
     * Re-computing the passing criterion from the recorded
       ``expected_detections`` and ``observed_detections`` agrees with the
       cached ``passed`` field (a mutated cache is caught).
@@ -218,8 +219,8 @@ def verify_scenario_replay(
 
 def verify_robustness_card(card: RobustnessCard, scenarios_root: Path) -> None:
     """Re-verify one ``RobustnessCard``'s binding to its source yaml: its
-    ``scenario_yaml_sha256`` must match the current content hash of
-    ``scenarios_root/<scenario_name>.yaml``.
+    ``scenario_yaml_sha256`` must match the current content hash of the
+    scenario's sidecar under ``scenarios_root``.
 
     The gate does *not* re-run the evaluation; a card measured against a scenario
     that has since changed no longer describes the shipped scenario set.
@@ -236,14 +237,15 @@ def verify_robustness_card(card: RobustnessCard, scenarios_root: Path) -> None:
 def _verify_scenario_yaml_hash(
     scenario_name: str, locked_sha256: str, scenarios_root: Path, *, bound_by: str
 ) -> None:
-    """Check ``scenarios_root/<scenario_name>.yaml`` exists and still hashes to
-    ``locked_sha256``, the value the record entry named by ``bound_by`` locked.
+    """Check the sidecar of ``scenario_name`` exists under ``scenarios_root`` and still
+    hashes to ``locked_sha256``, the value the record entry named by ``bound_by`` locked.
 
     Raises:
         FileNotFoundError: If the yaml is missing.
-        ValueError: If its current hash differs from ``locked_sha256``.
+        ValueError: If its current hash differs from ``locked_sha256``, or the name has more
+            than one sidecar.
     """
-    yaml_path = scenarios_root / f"{scenario_name}.yaml"
+    yaml_path = find_sidecar(scenarios_root, scenario_name)
     if not yaml_path.exists():
         raise FileNotFoundError(
             f"scenario yaml {yaml_path} missing — cannot verify {bound_by} for {scenario_name!r}"

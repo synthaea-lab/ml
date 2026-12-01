@@ -35,9 +35,32 @@ def path(repo: str, *parts: str) -> Path:
 
 
 def scenario_sidecars() -> Path:
-    """The directory of the scenario sidecars (``<name>.yaml``) that replays and robustness
-    cards bind to, inside the ``scenarios`` sibling."""
+    """The directory of the scenario sidecars (``<platform>/<name>.yaml``) that replays and
+    robustness cards bind to, inside the ``scenarios`` sibling."""
     return path("scenarios", "scenarios")
+
+
+def find_sidecar(directory: Path, name: str) -> Path:
+    """The sidecar of scenario ``name``: ``<name>.yaml`` in ``directory`` or in one of its
+    folders, the platform folders (``linux/``, ``windows/``) of the scenarios checkout.
+
+    A record binds a sidecar by name and content hash, not by path, so the move into platform
+    folders (scenarios#60) kept the bytes and every binding. With no such file, returns
+    ``directory/<name>.yaml``, for the caller to report as missing.
+
+    Raises:
+        ValueError: If more than one of those places holds the name: which one a record bound
+            would be a guess.
+    """
+    filename = f"{name}.yaml"
+    folders = [directory]
+    if directory.is_dir():
+        folders += sorted(entry for entry in directory.iterdir() if entry.is_dir())
+    found = [folder / filename for folder in folders if (folder / filename).is_file()]
+    if len(found) > 1:
+        listed = ", ".join(str(sidecar) for sidecar in found)
+        raise ValueError(f"scenario {name!r} has more than one sidecar: {listed}")
+    return found[0] if found else directory / filename
 
 
 def required() -> bool:
