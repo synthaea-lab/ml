@@ -247,7 +247,7 @@ def expected_techniques(scenario_dir: Path, names: Sequence[str]) -> dict[str, t
     for name in names:
         if name.startswith(ODD_PARENTS_PREFIX):
             continue
-        sidecar = scenario_dir / f"{name}.yaml"
+        sidecar = siblings.find_sidecar(scenario_dir, name)
         if not sidecar.is_file():
             raise FileNotFoundError(
                 f"{sidecar}: no sidecar for scenario {name!r} (wrong --scenario-dir, or the "

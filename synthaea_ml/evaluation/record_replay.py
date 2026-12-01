@@ -52,7 +52,7 @@ def record_replay(args: ReplayArgs) -> ScenarioReplayResult:
         FileNotFoundError: If the model record, the sidecar or the alerts file is missing.
         UnknownScenarioError: If the sidecar's ``name`` is not ``args.scenario``.
     """
-    sidecar = args.scenarios_root / f"{args.scenario}.yaml"
+    sidecar = siblings.find_sidecar(args.scenarios_root, args.scenario)
     if not sidecar.is_file():
         raise FileNotFoundError(f"scenario sidecar not found: {sidecar}")
     record = load_training_record(args.model_dir)

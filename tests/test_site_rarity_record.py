@@ -20,7 +20,7 @@ from sklearn.ensemble import IsolationForest
 from synthaea_ml.registry.training_record import load_training_record
 from synthaea_ml.training import train_site_rarity as rare
 
-BEACON = sibling("scenarios", "scenarios", "beacon.yaml")
+BEACON = sibling("scenarios", "scenarios", "linux", "beacon.yaml")
 ONNX_OPSET = {"": 18, "ai.onnx.ml": 3}
 
 
@@ -63,7 +63,7 @@ def test_a_run_without_options_writes_exactly_these_extras(
     }
 
 
-@needs("scenarios", "scenarios", "beacon.yaml")
+@needs("scenarios", "scenarios", "linux", "beacon.yaml")
 def test_a_run_with_scenarios_and_the_global_model_writes_exactly_these_extras(
     tmp_path: Path, robustness_stub: RobustnessStub, site_rarity_run: SiteRarityRun
 ) -> None:

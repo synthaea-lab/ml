@@ -88,7 +88,7 @@ Windows command lines in one score space dilutes both.
 synthaea-ml-train-linux \
     --dataset datasets/baselines/<dataset-name> \
     --output-dir registry/cmdline-iforest-linux/0.2.0 \
-    --robustness-scenarios ../scenarios/scenarios/beacon.yaml ../scenarios/scenarios/argv.yaml \
+    --robustness-scenarios ../scenarios/scenarios/linux/beacon.yaml ../scenarios/scenarios/linux/argv.yaml \
     --robustness-events malicious-events.jsonl
 ```
 

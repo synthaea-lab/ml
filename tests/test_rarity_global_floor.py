@@ -24,8 +24,8 @@ from synthaea_ml.evaluation.onnx_model import load_shipped_model
 from synthaea_ml.training import train_site_rarity as rare
 from synthaea_ml.training.config import CALIBRATION
 
-BEACON = sibling("scenarios", "scenarios", "beacon.yaml")
-pytestmark = needs("scenarios", "scenarios", "beacon.yaml")
+BEACON = sibling("scenarios", "scenarios", "linux", "beacon.yaml")
+pytestmark = needs("scenarios", "scenarios", "linux", "beacon.yaml")
 ONNX_OPSET = {"": 18, "ai.onnx.ml": 3}
 # Every run here withholds rarity from 30% of the training rows, so the cmdline-only floor
 # passes and the run gets as far as the global comparison.

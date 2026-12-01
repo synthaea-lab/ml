@@ -548,7 +548,7 @@ def test_the_command_line_fails_on_a_wrong_scenario_dir_without_a_traceback(
 # ── The real sidecars ───────────────────────────────────────────────────────────────────
 
 
-@needs("scenarios", "scenarios", "dropper-chain.yaml")
+@needs("scenarios", "scenarios", "linux", "dropper-chain.yaml")
 def test_every_scenario_malicious_run_sh_runs_has_its_techniques_read_from_its_sidecar() -> None:
     """The names `malicious-run.sh` records are the sidecars' file stems: every non
     odd-parents scenario it runs must resolve to expected techniques."""
