@@ -12,8 +12,12 @@ import sys
 import pytest
 
 from synthaea_ml.data import common_set
-from synthaea_ml.features.sanity_samples import LINUX_SANITY_SAMPLES, WINDOWS_SANITY_SAMPLES
-from synthaea_ml.training import config, train_linux, train_windows
+from synthaea_ml.features.sanity_samples import (
+    CORRELATION_SANITY_SAMPLES,
+    LINUX_SANITY_SAMPLES,
+    WINDOWS_SANITY_SAMPLES,
+)
+from synthaea_ml.training import config, train_correlation, train_linux, train_windows
 
 
 @pytest.mark.parametrize(
@@ -38,6 +42,7 @@ def test_module_does_not_import_training_scripts(module: str, forbidden: str) ->
 def test_trainers_print_the_shared_sanity_samples() -> None:
     assert train_linux.SANITY_CHECK_SAMPLES is LINUX_SANITY_SAMPLES
     assert train_windows.SANITY_CHECK_SAMPLES is WINDOWS_SANITY_SAMPLES
+    assert train_correlation.SANITY_CHECK_SAMPLES is CORRELATION_SANITY_SAMPLES
 
 
 def test_behavior_min_samples_is_unchanged() -> None:

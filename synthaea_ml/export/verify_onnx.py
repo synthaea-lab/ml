@@ -54,8 +54,14 @@ import numpy as np
 import onnxruntime as ort
 
 from synthaea_ml import siblings
+from synthaea_ml.features.cmdline import FEATURE_NAMES as CMDLINE_FEATURE_NAMES
 from synthaea_ml.features.cmdline import extract_features
-from synthaea_ml.features.sanity_samples import LINUX_SANITY_SAMPLES, WINDOWS_SANITY_SAMPLES
+from synthaea_ml.features.correlation import FEATURE_NAMES as CORRELATION_FEATURE_NAMES
+from synthaea_ml.features.sanity_samples import (
+    CORRELATION_SANITY_SAMPLES,
+    LINUX_SANITY_SAMPLES,
+    WINDOWS_SANITY_SAMPLES,
+)
 from synthaea_ml.registry.codec import load_training_record
 from synthaea_ml.registry.layout import MODEL_RECORD_FILENAME
 from synthaea_ml.registry.provenance import verify_training_record
@@ -69,6 +75,12 @@ _PLATFORM_SAMPLES: dict[str, dict[str, str]] = {
     "linux": LINUX_SANITY_SAMPLES,
     "windows": WINDOWS_SANITY_SAMPLES,
 }
+
+# A model carries its tier in its input width, so the sanity samples are chosen by arity, not
+# by the registry family name. The T0 cmdline scorer takes command lines (platform-specific);
+# the T2 correlation scorer takes behavioral vectors (platform-independent).
+CMDLINE_ARITY = len(CMDLINE_FEATURE_NAMES)
+CORRELATION_ARITY = len(CORRELATION_FEATURE_NAMES)
 
 
 class VerificationError(Exception):
@@ -139,6 +151,51 @@ def sanity_samples_for(model_dir: Path) -> dict[str, str]:
     return _PLATFORM_SAMPLES[platform]
 
 
+def sanity_matrix_for(model_dir: Path, input_arity: int) -> tuple[dict[str, str], np.ndarray]:
+    """The sanity samples and their feature matrix for a model of width `input_arity`.
+
+    A cmdline (T0) model scores the platform's sanity command lines, extracted here so the
+    ONNX path sees the same vectors the trainer did. A correlation (T2) model scores the
+    behavioral vectors directly, no extractor involved. The returned dict maps each sample's
+    label to a human description of it, for the report.
+
+    Raises:
+        VerificationError: when no sanity samples are defined for `input_arity`, or (cmdline
+            only) when the model's platform cannot be determined.
+    """
+    if input_arity == CORRELATION_ARITY:
+        samples = {label: repr(vector) for label, vector in CORRELATION_SANITY_SAMPLES.items()}
+        feats = np.array(list(CORRELATION_SANITY_SAMPLES.values()), dtype=np.float32)
+        return samples, feats
+    if input_arity == CMDLINE_ARITY:
+        samples = sanity_samples_for(model_dir)
+        feats = np.array(
+            [extract_features(cmdline) for cmdline in samples.values()], dtype=np.float32
+        )
+        return samples, feats
+    raise VerificationError(
+        f"{model_dir}: no sanity samples for a {input_arity}-feature model "
+        f"(known: {CMDLINE_ARITY} cmdline, {CORRELATION_ARITY} correlation)"
+    )
+
+
+def _input_arity(model_path: Path, model_input: ort.NodeArg) -> int:
+    """The number of features the model takes, from the last dimension of its input shape.
+
+    skl2onnx emits a `[N, features]` input with a concrete feature count; the batch dimension
+    may be symbolic, but the feature width is not.
+
+    Raises:
+        VerificationError: when the input is not 2-D or its feature width is not a fixed int.
+    """
+    shape = model_input.shape
+    if len(shape) != 2 or not isinstance(shape[1], int):
+        raise VerificationError(
+            f"{model_path}: expected a 2-D input with a fixed feature width, got shape {shape}"
+        )
+    return shape[1]
+
+
 def verify(model_path: Path) -> VerificationReport:
     """Check the properties the agent relies on (see the module docstring).
 
@@ -146,16 +203,13 @@ def verify(model_path: Path) -> VerificationReport:
         VerificationError: On the first property the model breaks.
     """
     session = ort.InferenceSession(str(model_path))
-    input_name = session.get_inputs()[0].name
+    model_input = session.get_inputs()[0]
+    input_name = model_input.name
     output_names = [o.name for o in session.get_outputs()]
     if "scores" not in output_names:
         raise VerificationError(f"{model_path}: no 'scores' output (got {output_names})")
 
-    samples = sanity_samples_for(model_path.parent)
-    feats = np.array(
-        [extract_features(cmdline) for cmdline in samples.values()],
-        dtype=np.float32,
-    )
+    samples, feats = sanity_matrix_for(model_path.parent, _input_arity(model_path, model_input))
     run1 = dict(zip(output_names, session.run(None, {input_name: feats}), strict=True))
     run2 = dict(zip(output_names, session.run(None, {input_name: feats}), strict=True))
 

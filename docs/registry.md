@@ -117,10 +117,15 @@ retrain of every model bound to it.
 
 | Model | Version | Tier | Files | Status |
 | --- | --- | --- | --- | --- |
+| [`correlation-iforest-linux`](../registry/correlation-iforest-linux/0.1.0/card.md) | 0.1.0 | T2 | `model.onnx`, `model_metadata.json`, `model_record.json`, `card.md` | Shippable (robustness card deferred) |
 | [`cmdline-iforest-linux`](../registry/cmdline-iforest-linux/0.1.0/card.md) | 0.1.0 | T0 | `model.onnx`, `card.md` | Reference only |
 | [`cmdline-iforest-windows`](../registry/cmdline-iforest-windows/0.1.0/card.md) | 0.1.0 | T0 | `model.onnx`, `card.md` | Reference only |
 
-Both were trained before datasets were versioned and before the evaluation gates existed. They
+`correlation-iforest-linux` is the first model past the gate: a full record (dataset binding,
+conformal calibration, feature bounds, two passing scenario replays), passing `verify_onnx`
+under `SYNTHAEA_STRICT_PROVENANCE=1`. Its one open criterion is a robustness card — the
+evaluation has no T2 mutators yet, so it is deferred (see its card). The two `cmdline-iforest-*`
+models were trained before datasets were versioned and before the evaluation gates existed: they
 have no record and no metadata, so they pass `verify_onnx` only in non-strict mode. They are the
 ONNX oracle inputs for `verify_onnx` and its tests, not models to ship.
 

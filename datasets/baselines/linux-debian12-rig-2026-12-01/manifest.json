@@ -1,0 +1,13 @@
+{
+  "capture_end": "2026-12-02T00:06:20Z",
+  "capture_start": "2026-12-01T23:56:10Z",
+  "capturer_ref": "agent e3d0ef10 capture-events on rig debian12; 10 min scripted benign activity (builds, archives, git, exec-chains, multi-destination localhost clients); raw capture captures/runs/2026-12-01-debian12-benign-correlation (sha256 3bfab3ed...)",
+  "extra": {},
+  "host_id": "dda820158d14",
+  "os_version": "Debian 13 (trixie), kernel 6.1.0-17-amd64",
+  "platform": "linux",
+  "sample_count": 14352,
+  "sample_sha256": "9a4c4c9d7d85e58918d7b0757b60cec9e8c87508c33cdbebc7cdd86bb0f61988",
+  "schema_version": 1,
+  "workload_label": "dev"
+}
