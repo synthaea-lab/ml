@@ -10,8 +10,10 @@ signatures. That only holds if the pipeline is reproducible and every model is m
 both are enforced here rather than left to convention.
 
 > **Status: alpha (0.1.0).** The pipeline, its features and its evaluation gates are in place.
-> No model in the registry meets the ship criteria yet: the two committed models are
-> reference-only and serve as verification inputs.
+> The first model meets the gate: `correlation-iforest-linux/0.1.0` (T2) passes `verify_onnx`
+> under strict provenance, is loaded by the agent and proven in the lab, with a robustness card
+> deferred (no T2 mutators yet). The two `cmdline-iforest-*` models remain reference-only
+> verification inputs.
 
 ## How it fits
 

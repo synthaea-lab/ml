@@ -52,6 +52,7 @@ import numpy as np
 from synthaea_ml.data.aggregate_correlation import LEGACY_OUT_PATH
 from synthaea_ml.data.manifest import CORRELATION_DATASET_FILENAME
 from synthaea_ml.features.correlation import FEATURE_NAMES
+from synthaea_ml.features.sanity_samples import CORRELATION_SANITY_SAMPLES
 from synthaea_ml.registry.codec import write_training_record
 from synthaea_ml.registry.dataset_binding import dataset_version_from_manifest
 from synthaea_ml.registry.layout import METADATA_FILENAME, MODEL_FILENAME
@@ -76,15 +77,9 @@ METADATA_PATH = Path(__file__).parent / "model_correlation_metadata.json"
 MIN_EVENT_COUNT_GATE = 3  # documentation for the Rust scorer, not applied here
 EVENT_COUNT_IDX = FEATURE_NAMES.index("event_count")
 
-# Sanity check — synthetic vectors, until we have real lab samples.
-SANITY_CHECK_SAMPLES = {
-    # spawn_count, connect_count, filewrite_count, uniq_daddr, uniq_dport,
-    # has_full_chain, span_s, event_count
-    "benign (quiet process)": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0],
-    "benign (network client)": [1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 3.0, 3.0],
-    "suspicious (full dropper)": [1.0, 4.0, 3.0, 1.0, 2.0, 1.0, 1.5, 8.0],
-    "suspicious (multi-dest scan)": [1.0, 20.0, 0.0, 15.0, 15.0, 0.0, 4.0, 21.0],
-}
+# The sniff-test vectors live in `features.sanity_samples` so `verify_onnx` scores the
+# shipped model against the same ones without importing this trainer.
+SANITY_CHECK_SAMPLES = CORRELATION_SANITY_SAMPLES
 
 
 @dataclass(frozen=True)

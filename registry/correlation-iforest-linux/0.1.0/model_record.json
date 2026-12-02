@@ -1,0 +1,145 @@
+{
+  "conformal_calibration": {
+    "benign_baseline_rate": 1000.0,
+    "calibrated_at": "2026-12-02T00:06:52.339260+00:00",
+    "calibration_set_size": 4306,
+    "fp_budget_per_endpoint_day": 5.0,
+    "threshold": -0.01699081126608115
+  },
+  "dataset_versions": [
+    {
+      "baseline_sha256": "9a4c4c9d7d85e58918d7b0757b60cec9e8c87508c33cdbebc7cdd86bb0f61988",
+      "name": "linux__dev__dda820158d14__2026-12-01",
+      "sample_count": 14352
+    }
+  ],
+  "extra": {},
+  "feature_bounds": {
+    "feature_names": [
+      "spawn_count",
+      "connect_count",
+      "filewrite_count",
+      "unique_daddr_count",
+      "unique_dport_count",
+      "has_full_chain",
+      "span_s",
+      "event_count"
+    ],
+    "max_values": [
+      2.0999999046325684,
+      6.300000190734863,
+      28.350000381469727,
+      3.1500000953674316,
+      2.0999999046325684,
+      1.0499999523162842,
+      62.02173614501953,
+      12083.349609375
+    ],
+    "min_values": [
+      -0.10000000149011612,
+      -0.30000001192092896,
+      -1.350000023841858,
+      -0.15000000596046448,
+      -0.10000000149011612,
+      -0.05000000074505806,
+      -2.953416109085083,
+      -574.3500366210938
+    ]
+  },
+  "hyperparameters": {
+    "contamination": 0.02,
+    "n_estimators": 100,
+    "random_state": 42
+  },
+  "robustness_cards": [],
+  "scenario_replays": [
+    {
+      "environment": {
+        "arch": "x86_64",
+        "kernel": "6.1.0-17-amd64",
+        "os": "linux"
+      },
+      "expected_detections": [
+        {
+          "min_count": 1,
+          "rule": "check_beacon",
+          "technique": "T1071/T1041",
+          "tolerance": 0
+        },
+        {
+          "min_count": 1,
+          "rule": "check_socket_listen_drift",
+          "technique": "T1571",
+          "tolerance": 0
+        }
+      ],
+      "observed_detections": [
+        {
+          "count": 1,
+          "rule": "check_beacon",
+          "technique": "T1071/T1041"
+        },
+        {
+          "count": 1,
+          "rule": "check_socket_listen_drift",
+          "technique": "T1571"
+        }
+      ],
+      "passed": true,
+      "run_at": "2026-12-02T00:09:06Z",
+      "scenario_name": "beacon",
+      "scenario_yaml_sha256": "15a483880af1e68a5e6a4c8c33fe178a984c59af586e28736d393373f0b856bc"
+    },
+    {
+      "environment": {
+        "arch": "x86_64",
+        "kernel": "6.1.0-17-amd64",
+        "os": "linux"
+      },
+      "expected_detections": [
+        {
+          "min_count": 1,
+          "rule": "rule_spawn_connect_filewrite",
+          "technique": "T1105/T1059/T1071",
+          "tolerance": 0
+        },
+        {
+          "min_count": 1,
+          "rule": "network connection + file write",
+          "technique": "T1105",
+          "tolerance": 0
+        },
+        {
+          "min_count": 1,
+          "rule": "check_socket_listen_drift",
+          "technique": "T1571",
+          "tolerance": 0
+        }
+      ],
+      "observed_detections": [
+        {
+          "count": 1,
+          "rule": "rule_spawn_connect_filewrite",
+          "technique": "T1105/T1059/T1071"
+        },
+        {
+          "count": 1,
+          "rule": "network connection + file write",
+          "technique": "T1105"
+        },
+        {
+          "count": 1,
+          "rule": "check_socket_listen_drift",
+          "technique": "T1571"
+        }
+      ],
+      "passed": true,
+      "run_at": "2026-12-02T00:09:06Z",
+      "scenario_name": "dropper-chain",
+      "scenario_yaml_sha256": "18a6f781bd2d67cb9971b5f2d16b959f82f8638fb46097e75deb64575ede67ba"
+    }
+  ],
+  "schema_version": 3,
+  "trained_at": "2026-12-02T00:06:57Z",
+  "training_script": "synthaea_ml/training/train_correlation.py"
+}

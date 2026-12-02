@@ -1,4 +1,5 @@
-"""Command-line samples every T0 model is checked against, per platform.
+"""Sanity samples every model is checked against: command lines for the T0 cmdline
+scorer, per platform, and behavioral vectors for the T2 correlation scorer.
 
 Two readers: each trainer prints the scikit-learn scores of these samples after fitting (a
 sniff test, not a gate), and `synthaea_ml.export.verify_onnx` uses them as its parity oracle
@@ -34,4 +35,17 @@ WINDOWS_SANITY_SAMPLES: dict[str, str] = {
     ),
     "suspicious (base64 ps)": "powershell.exe -EncodedCommand ZWNobyBoZWxsbw==",
     "suspicious (Temp)": "C:\\Users\\user\\AppData\\Local\\Temp\\payload.exe",
+}
+
+# Correlation (T2) behavioral vectors, platform-independent: the eight features are the same
+# on every OS, so there is one set. Order matches `features.correlation.FEATURE_NAMES`
+# (spawn_count, connect_count, filewrite_count, unique_daddr_count, unique_dport_count,
+# has_full_chain, span_s, event_count). Two benign shapes (a quiet process and an ordinary
+# network client) and two suspicious ones (a full dropper chain and a multi-destination scan),
+# so `verify_onnx` sees both a `normal` and an `ANOMALY` verdict from a correlation model.
+CORRELATION_SANITY_SAMPLES: dict[str, list[float]] = {
+    "benign (quiet process)": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0],
+    "benign (network client)": [1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 3.0, 3.0],
+    "suspicious (full dropper)": [1.0, 4.0, 3.0, 1.0, 2.0, 1.0, 1.5, 8.0],
+    "suspicious (multi-dest scan)": [1.0, 20.0, 0.0, 15.0, 15.0, 0.0, 4.0, 21.0],
 }
