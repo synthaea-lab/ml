@@ -343,16 +343,6 @@ def test_a_wire_capture_without_lineage_flattens_as_it_always_did() -> None:
     }
 
 
-def test_run_robustness_evaluation_t2_not_implemented(dummy_model, dummy_scenario_yaml) -> None:
-    """T2 tier raises NotImplementedError."""
-    with pytest.raises(NotImplementedError, match="T2"):
-        run_robustness_evaluation(
-            model=dummy_model,
-            scenario_yaml=dummy_scenario_yaml,
-            tier="T2",
-        )
-
-
 def test_load_events_from_source(tmp_path: Path) -> None:
     """Test loading events from JSONL file."""
     # Create test events.jsonl

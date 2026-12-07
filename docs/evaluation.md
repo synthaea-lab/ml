@@ -59,6 +59,9 @@ escape. It produces one `RobustnessCard` per scenario.
   of the scenario, chosen by technique (a `curl ... | sh` for T1071, a `base64 -d` pipeline for
   T1059, a `wget` to `/tmp` for T1105, a generic one otherwise).
 
+At tier T2 the samples are the correlation vectors of the processes in the events source, which
+is mandatory: there is no synthetic fallback.
+
 The sidecar must list at least one expected detection.
 
 ### Mutators
@@ -71,7 +74,7 @@ detect, never easier.
 | --- | --- |
 | T0 | [`PathSubstitutionMutator`](../synthaea_ml/evaluation/mutations/cmdline.py) (`/bin/` and `/usr/bin/`, `/tmp/` and `/var/tmp/`, ...), [`ArgumentReorderMutator`](../synthaea_ml/evaluation/mutations/cmdline.py) (argv[0] stays fixed) |
 | T1 | The same command-line mutators. The parent is not in the T1 vector, so a lineage mutator could only report a flattering zero. |
-| T2 | None yet; the evaluation raises `NotImplementedError`. |
+| T2 | [Correlation-vector mutators](../synthaea_ml/evaluation/mutations/correlation.py): activity spread over time, fewer distinct destinations, broken spawn/connect/write chain, lower counts. |
 
 Three more command-line mutators exist but are disabled: base64-encoding tokens, splitting tokens
 with shell quotes and padding with comments are shell-level evasions, and the sensors capture argv

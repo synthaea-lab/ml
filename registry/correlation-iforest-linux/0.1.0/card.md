@@ -57,13 +57,14 @@ text features (0.05).
 
 ## Robustness
 
-**Deferred, tracked.** The robustness evaluation has no T2 mutators yet
-(`evaluation/robustness.py` raises `NotImplementedError` for correlation vectors), so no
-robustness card is recorded. This is acceptable for T2 specifically because the scorer cannot
-raise an alert or act on its own: a robustness "escape" can neither cause a false positive nor
-miss a detection the rules already make. Correlation-vector mutators (cheap attacker evasions
-of the behavioral signal — spreading activity to lower counts and rates, reducing distinct
-destinations, breaking the full chain) are the fast-follow that will add the card.
+**No card: nothing to evade yet.** The T2 mutators exist
+(`evaluation/mutations/correlation.py`), but a card needs samples the model detects. On
+captures of `beacon` and `dropper-chain` taken on 2026-12-07 (rig `debian12`, agent
+`3682da7b`), no process of either scenario scored below the threshold (-0.0170) and none was
+out of range: the `curl` of the full dropper chain scored +0.020, the beaconing `nc` clients
+about +0.12. The detections of these scenarios come from the rules and the correlator. This is
+tolerable for T2 because the scorer cannot raise an alert or act on its own. A card is tracked
+in #78.
 
 ## Known limitations
 

@@ -26,6 +26,7 @@ from synthaea_ml.data.records import FlatEvent
 from synthaea_ml.data.wire import flatten_wire_event
 from synthaea_ml.evaluation.mutations.base import Intensity, Mutator
 from synthaea_ml.evaluation.mutations.cmdline import ALL_T0_MUTATORS
+from synthaea_ml.evaluation.mutations.correlation import ALL_T2_MUTATORS
 from synthaea_ml.evaluation.mutations.prng import LCG
 from synthaea_ml.evaluation.scenario_replay import load_expected_detections
 from synthaea_ml.features import correlation, t1
@@ -42,6 +43,9 @@ _INTENSITIES = (Intensity.LIGHT, Intensity.MEDIUM, Intensity.HEAVY)
 # filtered by.
 _EXEC_CONTEXT_KEYS = ("parent_comm", "parent_image_path", "pid", "process_generation")
 
+# The agent does not score a correlation window with fewer events than this.
+_T2_MIN_EVENT_COUNT = 3
+
 
 def _score_cmdline(model: Any, cmdline: str) -> float:
     """Anomaly score of one command line (NUL-separated tokens).
@@ -55,8 +59,11 @@ def _score_record(model: Any, record: dict[str, Any], tier: str) -> float:
     """Anomaly score of one record at `tier` (negative = more anomalous).
 
     T0 scores the command line alone; T1 also scores the correlation context. The lineage
-    is not in the T1 vector, so no lineage mutator runs against it.
+    is not in the T1 vector, so no lineage mutator runs against it. T2 scores the
+    correlation vector alone.
     """
+    if tier == "T2":
+        return float(model.decision_function([record["correlation_features"]])[0])
     if tier == "T1":
         expected = getattr(model, "n_features_in_", t1.FEATURE_COUNT)
         if expected != t1.FEATURE_COUNT:
@@ -78,7 +85,6 @@ def _select_mutators_for_tier(tier: str) -> Sequence[Mutator]:
         The mutators for this tier.
 
     Raises:
-        NotImplementedError: For "T2", which has no mutators yet.
         ValueError: If tier is invalid.
     """
     if tier == "T0":
@@ -89,7 +95,7 @@ def _select_mutators_for_tier(tier: str) -> Sequence[Mutator]:
         # escape rate over them would be a flattering zero.
         return ALL_T0_MUTATORS
     if tier == "T2":
-        raise NotImplementedError("T2 mutators not yet implemented")
+        return ALL_T2_MUTATORS
     raise ValueError(f"invalid tier: {tier}")
 
 
@@ -124,8 +130,8 @@ def run_robustness_evaluation(
 
     Raises:
         FileNotFoundError: If the scenario yaml is missing.
-        NotImplementedError: If tier is "T2".
-        ValueError: If tier is invalid, the scenario has no detections, no mutation
+        ValueError: If tier is invalid, tier "T2" has no events to score, the scenario
+            has no detections, no mutation
             produced a result, no event was originally detected, or `tested_at` is naive.
     """
     # A given `tested_at` is checked before the run; a default one is read after it.
@@ -148,7 +154,15 @@ def _events_under_test(
     expected: Sequence[ExpectedDetection], tier: str, events_source: Path | None
 ) -> list[dict[str, Any]]:
     """The exec records of `events_source`, or one synthetic event per expected detection
-    when there is no source, it does not exist or it holds no exec record."""
+    when there is no source, it does not exist or it holds no exec record.
+
+    T2 has no synthetic fallback: a made-up behavior vector would only measure how it was
+    made up."""
+    if tier == "T2":
+        processes = _load_processes(events_source) if events_source else []
+        if not processes:
+            raise ValueError("T2 robustness needs an events source holding malicious activity")
+        return processes
     if events_source and events_source.exists():
         loaded = _load_events_from_source(events_source, with_context=(tier == "T1"))
         if loaded:
@@ -272,6 +286,26 @@ def _load_events_from_source(
         )
         _attach_correlation(events, window)
     return events
+
+
+def _load_processes(events_source: Path) -> list[dict[str, Any]]:
+    """One correlation vector per process incarnation of `events_source`, taken as one
+    window, in order of first appearance. Windows under the agent's `MIN_EVENT_COUNT`
+    gate are never scored there, so they are not scored here."""
+    records = (
+        _flat_record(record) for record in iter_jsonl(events_source, on_invalid=InvalidLine.SKIP)
+    )
+    window: dict[tuple[int, int | None], list[FlatEvent]] = {}
+    for record in records:
+        if "pid" in record and "type" in record:
+            key = (record["pid"], record.get("process_generation"))
+            window.setdefault(key, []).append(cast("FlatEvent", record))
+    vectors = (
+        correlation.extract_features(events, pid, generation)
+        for (pid, generation), events in window.items()
+    )
+    gate = correlation.FEATURE_NAMES.index("event_count")
+    return [{"correlation_features": v} for v in vectors if v[gate] >= _T2_MIN_EVENT_COUNT]
 
 
 def _flat_record(record: dict[str, Any]) -> dict[str, Any]:
