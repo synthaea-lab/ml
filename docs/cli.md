@@ -20,6 +20,7 @@ that `verify_onnx` scans, resolve from there.
 | [`synthaea-ml-record-replay`](#synthaea-ml-record-replay) | `evaluation.record_replay` | Record a scenario run in a model record |
 | [`synthaea-ml-robustness`](#synthaea-ml-robustness) | `evaluation.robustness_cli` | Gate and report on robustness cards |
 | [`synthaea-ml-t1-lineage-gain`](#synthaea-ml-t1-lineage-gain) | `evaluation.t1_lineage_gain` | Measure what lineage features add to T1 |
+| [`synthaea-ml-t2-score-bins`](#synthaea-ml-t2-score-bins) | `evaluation.t2_score_bins` | Per-bin benign and malicious counts of the T2 score |
 | [`synthaea-ml-label-cases`](#synthaea-ml-label-cases) | `cases.label` | Label replayed cases by the scenario that produced them (T2) |
 | [`synthaea-ml-verify-onnx`](#synthaea-ml-verify-onnx) | `export.verify_onnx` | Runtime and provenance check of registry models |
 
@@ -178,6 +179,21 @@ synthaea-ml-t1-lineage-gain --benign-dataset DIR [DIR ...] --malicious-capture P
 
 Writes the JSON report to `--output` and prints the AUC and detection summary. See
 [evaluation.md](evaluation.md#lineage-gain).
+
+### `synthaea-ml-t2-score-bins`
+
+```text
+synthaea-ml-t2-score-bins --model-dir DIR --benign PATH [--malicious PATH]
+    [--min-malicious N] [--output PATH]
+```
+
+Scores the calibration part of the benign correlation baseline `--benign` (the trainer's seeded
+70/30 split) and, when given, the malicious correlation vectors `--malicious` with the shipped
+model. Prints per score bin the benign and malicious counts, the term the agent's provisional rule
+gives (`(-score * 20).clamp(-1.0, 3.0)`) and the empirical log-likelihood ratio. The empirical
+ratio is left out until there are `--min-malicious` malicious vectors (default 30): no evidence,
+no ratio. `--output` also writes the report as JSON. It does not change the gain
+([agent#465](https://github.com/synthaea-lab/agent/issues/465)).
 
 ### `synthaea-ml-label-cases`
 
