@@ -60,8 +60,9 @@ jobs:
         run: |
           cargo build --release --locked -p agent
           bin="$PWD/target/release/agent"
-          # Python on Windows opens a Windows path, not Git Bash's /d/a/...
-          if [ "$RUNNER_OS" = Windows ]; then bin="$(cygpath -w "$bin").exe"; fi
+          # Python on Windows opens a Windows path, not Git Bash's /d/a/... Add .exe first:
+          # cygpath adds it by itself to a path whose .exe exists, which gave agent.exe.exe.
+          if [ "$RUNNER_OS" = Windows ]; then bin="$(cygpath -w "$bin.exe")"; fi
           echo "SYNTHAEA_AGENT=$bin" >> "$GITHUB_ENV"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
