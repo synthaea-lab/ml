@@ -16,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
+from synthaea_ml.data.sanity_samples import LINUX_SANITY_SAMPLES as LINUX_SAMPLES
+from synthaea_ml.data.sanity_samples import WINDOWS_SANITY_SAMPLES as WINDOWS_SAMPLES
 from synthaea_ml.export.verify_onnx import VerificationError, sanity_samples_for
-from synthaea_ml.features.sanity_samples import LINUX_SANITY_SAMPLES as LINUX_SAMPLES
-from synthaea_ml.features.sanity_samples import WINDOWS_SANITY_SAMPLES as WINDOWS_SAMPLES
 from synthaea_ml.registry.training_record import DatasetVersion, write_training_record
 
 

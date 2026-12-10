@@ -18,6 +18,20 @@ pip install -e ".[dev]"
 
 On Windows, use `py -m venv .venv` and `.venv\Scripts\activate`.
 
+### The agent binary
+
+The features are computed by the agent, not by this repository: `synthaea_ml.rust_features`
+runs `agent ml-features`. Build it in the agent checkout and point `SYNTHAEA_AGENT` at it (or
+put `agent` on the `PATH`):
+
+```bash
+(cd ../agent && cargo build --release -p agent)
+export SYNTHAEA_AGENT=$PWD/../agent/target/release/agent
+```
+
+It needs neither an install nor a configuration file. A test that asks for features is skipped
+without it, unless `SYNTHAEA_REQUIRE_SIBLINGS=1`.
+
 ### Sibling checkouts
 
 Some tests read files owned by other public repositories: the Rust parity fixtures in
@@ -53,12 +67,14 @@ the finding instead of adding an entry.
 
 ## Changing features and fixtures
 
-A feature definition exists twice, in `synthaea_ml/features/` and in the agent's `ml` crate,
-and both test against the golden data in `tests/fixtures/`. Changing a feature, a model recipe
-or a wire format is therefore a coordinated change to both repositories: regenerate the
-affected goldens with the scripts in `tests/fixtures/generators/` (see the
-[fixtures README](tests/fixtures/README.md)) and open the matching pull request on the agent.
-Never regenerate a golden to make a failing parity test pass.
+A feature is defined once, in the agent's `ml` crate, and pinned there by its golden files
+(`crates/ml/tests/fixtures/`). This repository asks the agent for the vectors
+(`synthaea_ml.rust_features`) and keeps only the static names in `synthaea_ml/feature_names.py`,
+which `tests/test_rust_features.py` checks against `agent ml-features names`. Changing a feature
+is a change to the agent, its goldens and the models trained on it: retrain them, and update
+`feature_names.py` if a name moved. The scorer goldens the agent tests against are written by
+the scripts in `tests/fixtures/generators/` (see the [fixtures README](tests/fixtures/README.md)).
+Never regenerate a golden to make a failing test pass.
 
 ## Models and datasets
 

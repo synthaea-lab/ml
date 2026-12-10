@@ -39,8 +39,8 @@ Without the option the record says the global comparison was NOT CHECKED. The gl
 scored on this corpus, so its false-positive rate is that of a model that never saw the site:
 a figure of the site, not of the global model in general.
 
-What this does not do: ship a model. The Rust extractor exists (`ml::features::rarity`, pinned to
-`rarity.py` by a golden file) but nothing hands the agent a common-set snapshot and no scorer
+What this does not do: ship a model. The extractor is the agent's (`ml::features::rarity`, asked
+through `agent ml-features rarity`) but nothing hands the agent a common-set snapshot and no scorer
 loads an 11-feature model yet. Detection quality with the rarity *known* is not
 measured either: a scenario event has no image hash, so only the withheld state can be scored,
 and only the false-positive side is measured on benign corpora.
@@ -78,11 +78,12 @@ from synthaea_ml.data.common_set import (
 )
 from synthaea_ml.evaluation.onnx_model import ShippedModel, load_shipped_model
 from synthaea_ml.evaluation.robustness import run_robustness_evaluation
-from synthaea_ml.features import cmdline, rarity
+from synthaea_ml.feature_names import CMDLINE_FEATURE_NAMES, RARITY_FEATURE_NAMES
 from synthaea_ml.hashing import sha256_file
 from synthaea_ml.registry.codec import write_training_record
 from synthaea_ml.registry.layout import METADATA_FILENAME, MODEL_FILENAME
 from synthaea_ml.registry.records import ConformalCalibration, DatasetVersion
+from synthaea_ml.rust_features import cmdline_features, rarity_features
 from synthaea_ml.training.config import (
     CALIBRATION,
     CMDLINE_FOREST,
@@ -101,7 +102,7 @@ from synthaea_ml.units import NS_PER_HOUR
 logger = logging.getLogger(__name__)
 
 TRAINING_SCRIPT = "synthaea_ml/training/train_site_rarity.py"
-FEATURE_NAMES = [*cmdline.FEATURE_NAMES, *rarity.FEATURE_NAMES]
+FEATURE_NAMES = [*CMDLINE_FEATURE_NAMES, *RARITY_FEATURE_NAMES]
 
 DEFAULT_MIN_HOSTS = 5
 """Hosts a snapshot must cover before the rarity evidence counts."""
@@ -147,14 +148,32 @@ def build_matrices(
         if r.get("event_type") == "exec" and isinstance(r.get("event"), dict)
     ]
     rows.sort()
-    base: list[list[float]] = []
-    extra: list[list[float]] = []
-    for _, i in rows:
-        event = records[i]["event"]
-        base.append(cmdline.extract_features(ml_cmdline_from_record(event)))
-        extra.append(rarity.extract_features(event.get("sha256"), snapshots[i], min_hosts))
-    x_base = np.array(base, dtype=np.float32)
-    x_rare = np.array(extra, dtype=np.float32)
+    events = [records[i]["event"] for _, i in rows]
+    # Both blocks come from the agent: the command lines in one batch, the rarity pairs in
+    # another with each distinct snapshot written once and referred to by id.
+    snapshot_ids: dict[int, int] = {}
+    snapshot_rows: list[dict[str, Any]] = []
+    requests: list[dict[str, Any]] = []
+    for (_, i), event in zip(rows, events, strict=True):
+        snapshot = snapshots[i]
+        sid: int | None = None
+        if snapshot is not None:
+            sid = snapshot_ids.setdefault(id(snapshot), len(snapshot_ids))
+            if sid == len(snapshot_rows):
+                snapshot_rows.append(
+                    {
+                        "id": sid,
+                        "hosts_covered": snapshot.hosts_covered,
+                        "common": sorted(snapshot.common),
+                    }
+                )
+        requests.append({"sha256": event.get("sha256"), "snapshot": sid, "min_hosts": min_hosts})
+    x_base = np.array(
+        cmdline_features([ml_cmdline_from_record(e) for e in events]), dtype=np.float32
+    ).reshape(len(events), -1)
+    x_rare = np.array(rarity_features(requests, snapshot_rows), dtype=np.float32).reshape(
+        len(events), -1
+    )
     known = float(x_rare[:, 0].mean()) if len(x_rare) else 0.0
     return x_base, np.hstack([x_base, x_rare]), known
 
@@ -196,12 +215,12 @@ class WithheldRarity:
     def __init__(self, model: IsolationForest) -> None:
         """Wrap the 11-feature `model`."""
         self._model = model
-        self.n_features_in_ = len(cmdline.FEATURE_NAMES)
+        self.n_features_in_ = len(CMDLINE_FEATURE_NAMES)
 
     def decision_function(self, x: ArrayLike) -> np.ndarray:
         """The candidate's score of each 9-feature row of `x`, with the rarity withheld."""
         rows = np.asarray(x, dtype=np.float32)
-        withheld = np.zeros((len(rows), len(rarity.FEATURE_NAMES)), dtype=np.float32)
+        withheld = np.zeros((len(rows), len(RARITY_FEATURE_NAMES)), dtype=np.float32)
         return self._model.decision_function(np.hstack([rows, withheld]))
 
 
@@ -221,7 +240,7 @@ def withhold_rows(x: np.ndarray, fraction: float, seed: int, rows: slice) -> np.
         return out
     start, stop, _ = rows.indices(len(x))
     chosen = np.random.default_rng(seed).random(stop - start) < fraction
-    out[start:stop][chosen, -len(rarity.FEATURE_NAMES) :] = 0.0
+    out[start:stop][chosen, -len(RARITY_FEATURE_NAMES) :] = 0.0
     return out
 
 
@@ -587,7 +606,7 @@ def _train_both(
     x_base: np.ndarray, x_rare: np.ndarray, withhold_fraction: float
 ) -> tuple[MeasuredForest, MeasuredForest]:
     """The cmdline-only baseline and the rarity candidate, on the same time split."""
-    baseline = fit_and_measure(x_base, list(cmdline.FEATURE_NAMES))
+    baseline = fit_and_measure(x_base, list(CMDLINE_FEATURE_NAMES))
     train_rows, _, _ = time_split(len(x_rare))
     x_fit = withhold_rows(x_rare, withhold_fraction, CMDLINE_FOREST.random_state, train_rows)
     candidate = fit_and_measure(x_fit, FEATURE_NAMES)

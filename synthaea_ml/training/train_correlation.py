@@ -51,8 +51,8 @@ import numpy as np
 
 from synthaea_ml.data.aggregate_correlation import LEGACY_OUT_PATH
 from synthaea_ml.data.manifest import CORRELATION_DATASET_FILENAME
-from synthaea_ml.features.correlation import FEATURE_NAMES
-from synthaea_ml.features.sanity_samples import CORRELATION_SANITY_SAMPLES
+from synthaea_ml.data.sanity_samples import CORRELATION_SANITY_SAMPLES
+from synthaea_ml.feature_names import CORRELATION_FEATURE_NAMES as FEATURE_NAMES
 from synthaea_ml.registry.codec import write_training_record
 from synthaea_ml.registry.dataset_binding import dataset_version_from_manifest
 from synthaea_ml.registry.layout import METADATA_FILENAME, MODEL_FILENAME

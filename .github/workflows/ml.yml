@@ -20,9 +20,10 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
-      # Parity tests read the agent's Rust fixtures and the scenario sidecars: check the
-      # public repos out side by side (ml/ + agent/ + scenarios/) and fail, not skip, if a
-      # sibling is missing.
+      # The features are the agent's (`agent ml-features`, built below from its main branch),
+      # the scorer tests read its fixtures and the robustness tests the scenario sidecars:
+      # check the public repos out side by side (ml/ + agent/ + scenarios/) and fail, not
+      # skip, if a sibling or the agent binary is missing.
       SYNTHAEA_ROOT: ${{ github.workspace }}
       SYNTHAEA_REQUIRE_SIBLINGS: "1"
     defaults:
@@ -39,7 +40,6 @@ jobs:
           repository: synthaea-lab/agent
           path: agent
           persist-credentials: false
-          sparse-checkout: crates/ml/tests/fixtures
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: synthaea-lab/scenarios
@@ -48,6 +48,22 @@ jobs:
           sparse-checkout: |
             scenarios
             ml-capture
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: agent -> target
+      - name: Build the agent (the features)
+        # Only the `agent` binary: `ml-features` needs neither an install nor a config file.
+        working-directory: agent
+        run: |
+          cargo build --release --locked -p agent
+          bin="$PWD/target/release/agent"
+          # Python on Windows opens a Windows path, not Git Bash's /d/a/... Add .exe first:
+          # cygpath adds it by itself to a path whose .exe exists, which gave agent.exe.exe.
+          if [ "$RUNNER_OS" = Windows ]; then bin="$(cygpath -w "$bin.exe")"; fi
+          echo "SYNTHAEA_AGENT=$bin" >> "$GITHUB_ENV"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"

@@ -29,6 +29,71 @@ def read_golden_jsonl(path: Path) -> list[dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
+def wire_meta(pid: int, ts_ns: int, generation: int | None = None, comm: str = "sh") -> dict:
+    """The `meta` of an event the way the agent's `events.jsonl` serializes it (`schema::Event`)."""
+    meta: dict = {
+        "pid": pid,
+        "ppid": 1,
+        "user": {"os": "unix", "uid": 1000, "gid": 1000},
+        "timestamp_ns": ts_ns,
+        "comm": comm,
+    }
+    if generation is not None:
+        meta["process_generation"] = generation
+    return meta
+
+
+def wire_exec(
+    pid: int,
+    ts_ns: int,
+    argv: list[str],
+    generation: int | None = None,
+    image_path: str | None = None,
+    **extra: object,
+) -> dict:
+    """A valid exec event; `extra` adds `parent_comm`, `parent_image_path`, ..."""
+    return {
+        "type": "exec",
+        "meta": wire_meta(pid, ts_ns, generation),
+        "image_path": image_path if image_path is not None else (argv[0] if argv else "/bin/sh"),
+        "cmdline": "\0".join(argv) + "\0",
+        "argv": argv,
+        **extra,
+    }
+
+
+def wire_connect(
+    pid: int,
+    ts_ns: int,
+    daddr: str = "10.0.0.1",
+    dport: int = 4444,
+    generation: int | None = None,
+) -> dict:
+    """A valid connect event."""
+    return {
+        "type": "connect",
+        "meta": wire_meta(pid, ts_ns, generation),
+        "daddr": daddr,
+        "dport": dport,
+    }
+
+
+def wire_file_open(
+    pid: int,
+    ts_ns: int,
+    path: str = "/tmp/p",
+    flags: int = 0o101,
+    generation: int | None = None,
+) -> dict:
+    """A valid file_open event (`O_WRONLY | O_CREAT` by default)."""
+    return {
+        "type": "file_open",
+        "meta": wire_meta(pid, ts_ns, generation),
+        "path": path,
+        "flags": flags,
+    }
+
+
 def write_jsonl(path: Path, rows: Iterable[dict]) -> Path:
     """Write ``rows`` as one JSON object per line (newline-terminated) and return ``path``."""
     path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")

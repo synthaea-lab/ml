@@ -5,9 +5,12 @@ Input: the agent's own `events.jsonl` (`crates/schema::Event` JSON: identity nes
 one exec record per **process incarnation** `(pid, process_generation)`, carrying the
 command line, the parent lineage and `correlation_features`: the eight window features of
 that process, computed over `[last_ts - window, last_ts]` exactly like
-`aggregate_correlation.vectors_by_pid` (the 2026-09-02 "most complete instant for a PID"
-decision) and filtered by incarnation like `EventBus::events_for_pid` (#590), so a recycled
-pid's earlier life never feeds the next one.
+`aggregate_correlation` (the 2026-09-02 "most complete instant for a PID" decision) and filtered
+by incarnation like `EventBus::events_for_pid` (#590), so a recycled pid's earlier life never
+feeds the next one.
+
+The agent builds the records (`agent ml-features incarnations`, through
+`synthaea_ml.rust_features`): its own `schema::Event` parser and the extractors it scores with.
 
 A process with no exec in the capture has no command line and no lineage to score, so it
 yields no record.
@@ -18,77 +21,30 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from synthaea_ml.data.jsonl import InvalidLine, iter_jsonl
-from synthaea_ml.data.records import FlatEvent
-from synthaea_ml.data.wire import RAW_EVENT_TYPES, flatten_wire_event
-from synthaea_ml.features import correlation
+from synthaea_ml.rust_features import incarnation_records
 from synthaea_ml.units import NS_PER_SECOND
 
 DEFAULT_WINDOW_NS = 60 * NS_PER_SECOND
 
 
-def load_events(path: Path) -> list[FlatEvent]:
-    """The usable events of a capture, flattened (see `flatten_wire_event`).
-
-    Unreadable lines and event types the correlation features do not use are skipped.
-    """
-    if not path.exists():
-        raise FileNotFoundError(f"capture not found: {path}")
-    events: list[FlatEvent] = []
-    for raw in iter_jsonl(path, on_invalid=InvalidLine.SKIP, encoding_errors="replace"):
-        if raw.get("type") in RAW_EVENT_TYPES:
-            flat = flatten_wire_event(raw)
-            if flat is not None:
-                events.append(flat)
-    return events
-
-
-def records_from_events(
-    events: list[FlatEvent],
-    window_ns: int = DEFAULT_WINDOW_NS,
-    min_events: int = 1,
-) -> list[dict[str, Any]]:
-    """One exec record per process incarnation, with its correlation context.
-
-    Args:
-        events: Flattened events (`load_events`).
-        window_ns: Correlation window ending at the incarnation's last event.
-        min_events: Skip an incarnation with fewer events than this in its window.
-    """
-    incarnations: dict[tuple[int, int | None], list[FlatEvent]] = {}
-    for event in events:
-        incarnations.setdefault((event["pid"], event.get("process_generation")), []).append(event)
-
-    # The correlation features of a process only read that pid's events (`events_for_pid`), so
-    # the window is taken from the pid's own events instead of scanning the whole capture for
-    # every incarnation: a real capture has a million events and thousands of incarnations,
-    # which the full scan made quadratic (hours on a 30-minute capture).
-    by_pid: dict[int, list[FlatEvent]] = {}
-    for event in events:
-        by_pid.setdefault(event["pid"], []).append(event)
-
-    records: list[dict[str, Any]] = []
-    for (pid, generation), own in sorted(
-        incarnations.items(), key=lambda kv: (kv[0][0], kv[0][1] is None, kv[0][1] or 0)
-    ):
-        execs = [e for e in own if e["type"] == "exec"]
-        if not execs:
-            continue
-        last_ts = max(e["ts_ns"] for e in own)
-        cutoff = last_ts - window_ns
-        window = [e for e in by_pid[pid] if e["ts_ns"] >= cutoff]
-        features = correlation.extract_features(window, pid, generation)
-        if features[-1] < min_events:  # event_count is the last correlation feature
-            continue
-        exec_event = max(execs, key=lambda e: e["ts_ns"])
-        record = {k: v for k, v in exec_event.items() if k not in ("type", "ts_ns")}
-        record["correlation_features"] = features
-        records.append(record)
-    return records
-
-
 def load_records(
     path: Path, window_ns: int = DEFAULT_WINDOW_NS, min_events: int = 1
 ) -> list[dict[str, Any]]:
-    """`records_from_events(load_events(path))`."""
-    return records_from_events(load_events(path), window_ns, min_events)
+    """One exec record per process incarnation of a capture, with its correlation context.
+
+    Args:
+        path: The agent's `events.jsonl`.
+        window_ns: Correlation window ending at the incarnation's last event.
+        min_events: Skip an incarnation with fewer events than this in its window.
+
+    Raises:
+        FileNotFoundError: `path` does not exist.
+    """
+    if not path.exists():
+        raise FileNotFoundError(f"capture not found: {path}")
+    records = incarnation_records(path, window_ns / NS_PER_SECOND, min_events, require_exec=True)
+    for record in records:
+        # The T1 vector is rebuilt from the command line and `correlation_features`, so a record
+        # keeps the shape it had before the agent computed it.
+        record.pop("features", None)
+    return records

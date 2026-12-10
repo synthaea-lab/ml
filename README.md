@@ -36,10 +36,11 @@ among the other detection layers.
 
 ## Principles
 
-1. **Feature parity is tested, not assumed.** Every feature is defined twice, here in Python
-   and in the agent in Rust, and both sides assert against the same golden vectors. The same
-   applies to score attribution and to the ONNX inference path, so the feature vector, its
-   explanation and its score are each pinned to the Python reference.
+1. **One definition of every feature.** The features are computed by the agent's Rust code,
+   here as on the endpoint: the training asks the agent for its vectors (`agent ml-features`,
+   through `synthaea_ml.rust_features`), so a model is trained on the numbers it is scored
+   on. Score attribution and the ONNX inference path are pinned to the training runtime by
+   golden files the agent tests against.
 2. **No model ships without an evaluation record.** Each registry version carries a model
    card and a machine-readable record: training data provenance, metrics, the false-positive
    rate against benign baselines, scenario-replay results, and a robustness card that measures
@@ -62,6 +63,11 @@ pip install -e .
 
 On Windows, create the environment with `py -m venv .venv` and activate it with
 `.venv\Scripts\activate`; the `python -m` commands below are the same on every platform.
+
+The features come from the agent binary: build it from a checkout of
+[agent](https://github.com/synthaea-lab/agent) (`cargo build --release -p agent`) and set
+`SYNTHAEA_AGENT` to it, or put `agent` on the `PATH`. It needs no install and no
+configuration file.
 
 Verify every model in the registry under ONNX Runtime (output schema, finite and
 deterministic scores, label and score agreement, and dataset provenance):
@@ -93,8 +99,8 @@ documents its arguments with `--help`. `pip install -e .` also puts each one on 
 | Path | Contents |
 | --- | --- |
 | [`synthaea_ml/`](synthaea_ml) | The Python package |
-| `synthaea_ml/features/` | Feature definitions, mirrored by the agent's Rust implementation |
-| `synthaea_ml/data/` | Capture parsing, dataset building and baseline manifests |
+| `synthaea_ml/rust_features.py` | The features, asked of the agent (`agent ml-features`); `feature_names.py` holds their names |
+| `synthaea_ml/data/` | Dataset building and baseline manifests (the agent parses the captures) |
 | `synthaea_ml/training/` | Training entry points per tier and platform, and their shared configuration |
 | `synthaea_ml/calibration/` | Likelihood-ratio calibration and conformal false-positive thresholds |
 | `synthaea_ml/evaluation/` | Scenario replay, robustness evaluation and attacker-style mutations |
@@ -103,7 +109,7 @@ documents its arguments with `--help`. `pip install -e .` also puts each one on 
 | [`datasets/`](datasets/README.md) | Committed benign baselines and their manifests |
 | [`registry/`](registry/README.md) | Versioned models with their model cards |
 | [`reports/`](reports/README.md) | Calibration reports behind calibrated constants |
-| [`tests/`](tests/fixtures/README.md) | Unit tests and the Rust/Python parity fixtures |
+| [`tests/`](tests/fixtures/README.md) | Unit tests, their fixtures and the generators of the agent's scorer goldens |
 
 ## Contributing
 

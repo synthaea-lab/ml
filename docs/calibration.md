@@ -68,11 +68,16 @@ The agent's correlator keeps a Bayesian belief per process. Each feature of the 
 ratios started as hand-set values; [`calibrate_llr`](../synthaea_ml/calibration/calibrate_llr.py)
 estimates them from a labeled run:
 
-1. Read the agent's `events.jsonl` (normalized with `normalize_for_behavior`) and its
-   `alerts.ndjson`.
+1. Read the agent's `alerts.ndjson`, and ask the agent for the behaviour vectors of its
+   `events.jsonl` (`agent ml-features behavior`): it groups each pid's `exec`, `connect` and
+   `file_open` events into consecutive windows of `--window` seconds (default 60) and computes
+   one vector per non-empty window, with the correlator's own `BehaviorVector`.
 2. Label a pid malicious if any alert message contains `pid=<n>`. Every other pid is benign.
-3. Group each pid's `exec`, `connect` and `fileopen` events into consecutive windows of
-   `--window` seconds (default 60), and compute one behavior vector per non-empty window.
+3. Count each pid's vectors on its side.
+
+A report written before 2026-12 used the Python copy of the vector, whose `is_suspicious_path`
+did not flag `/tmp/`, `/var/tmp/` or `/dev/shm/`: its feature 5 is not the one the correlator
+scores on Linux, so recalibrate from the run before using its table.
 4. Discretize each feature into bins: binary features into `0`/`1`;
    `time_exec_to_connect_ms` into absent, under 500, under 2000, 2000 and more;
    `time_exec_to_filewrite_ms` into absent, under 500, 500 and more; `connect_count` into 0,

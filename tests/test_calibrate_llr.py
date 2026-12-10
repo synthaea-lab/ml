@@ -7,6 +7,7 @@ its text is the contract: these snapshots must only change on purpose.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import pytest
 
@@ -19,7 +20,7 @@ from synthaea_ml.calibration.calibrate_llr import (
     generate_report,
     generate_rust,
 )
-from synthaea_ml.features.behavior import extract_behavior_features
+from synthaea_ml.rust_features import behavior_vectors
 
 # One LLR per bin the discretizer can produce, for every feature.
 FULL_LLR: dict[int, dict[str, float]] = {
@@ -244,4 +245,6 @@ def test_bin_spec_codegen_only_names_bins_the_discretizer_produces(spec: BinSpec
 
 
 def test_one_bin_spec_per_behavior_feature() -> None:
-    assert len(BIN_SPECS) == len(extract_behavior_features([]))
+    capture = Path(__file__).resolve().parent / "fixtures" / "t1_events.jsonl"
+    vectors = next(iter(behavior_vectors(capture).values()))
+    assert len(BIN_SPECS) == len(vectors[0])

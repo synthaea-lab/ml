@@ -15,7 +15,7 @@ import pytest
 from helpers import write_jsonl
 
 from synthaea_ml.evaluation import t1_lineage_gain as gain
-from synthaea_ml.features import t1
+from synthaea_ml.feature_names import T1_FEATURE_NAMES
 
 S = 1_000_000_000
 LINEAGE_COLUMNS = slice(gain.BASELINE_FEATURE_COUNT, gain.MEASURED_FEATURE_COUNT)
@@ -98,8 +98,9 @@ def test_a_malicious_run_that_differs_only_in_its_command_line_gains_nothing_fro
 
 def test_the_baseline_is_the_vector_without_its_lineage_block() -> None:
     assert gain.BASELINE_FEATURE_COUNT == 17
-    assert gain.BASELINE_FEATURE_COUNT == t1.FEATURE_COUNT
-    assert gain.measured_features({"argv": ["x"]})[17:] == [0.0] * 6
+    assert gain.BASELINE_FEATURE_COUNT == len(T1_FEATURE_NAMES)
+    (vector,) = gain.measured_features([{"argv": ["x"]}])
+    assert vector[17:] == [0.0] * 6
 
 
 def test_a_benign_set_too_small_to_split_is_refused() -> None:
@@ -134,11 +135,15 @@ def _event(kind: str, pid: int, ppid: int, ts: int, gen: int, parent_gen: int, *
     meta = {
         "pid": pid,
         "ppid": ppid,
+        "user": {"os": "unix", "uid": 1000, "gid": 1000},
         "timestamp_ns": ts,
         "comm": "x",
         "process_generation": gen,
         "parent_process_generation": parent_gen,
     }
+    if kind == "exec":
+        argv = extra.get("argv", [])
+        extra = {"image_path": f"/usr/bin/{argv[0]}", "cmdline": "\0".join(argv) + "\0", **extra}
     return {"type": kind, "meta": meta, **extra}
 
 
@@ -248,7 +253,7 @@ def test_the_benign_matrix_carries_the_lineage_columns_the_comparison_needs(
     matrix = gain.benign_matrix([dataset])
     assert matrix.shape == (1, gain.MEASURED_FEATURE_COUNT)
     # The trainer's `load_matrix` is the 17-feature T1 vector: this tool must not use it.
-    assert matrix.shape[1] != t1.FEATURE_COUNT
+    assert matrix.shape[1] != len(T1_FEATURE_NAMES)
 
 
 def test_the_benign_matrix_lineage_block_is_the_one_the_malicious_matrix_gets(

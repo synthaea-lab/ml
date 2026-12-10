@@ -10,7 +10,7 @@ distinct destinations never exceed the connections that remain.
 from collections.abc import Mapping
 from typing import Any
 
-from synthaea_ml.features.correlation import FEATURE_NAMES
+from synthaea_ml.feature_names import CORRELATION_FEATURE_NAMES as FEATURE_NAMES
 
 from .base import Intensity, Mutator
 from .prng import LCG

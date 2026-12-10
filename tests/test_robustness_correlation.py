@@ -6,13 +6,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from helpers import write_jsonl
+from helpers import wire_connect, write_jsonl
 
 from synthaea_ml.evaluation.mutations.base import Intensity, Mutator
 from synthaea_ml.evaluation.mutations.correlation import ALL_T2_MUTATORS
 from synthaea_ml.evaluation.mutations.prng import LCG
 from synthaea_ml.evaluation.robustness import run_robustness_evaluation
-from synthaea_ml.features.correlation import FEATURE_NAMES
+from synthaea_ml.feature_names import CORRELATION_FEATURE_NAMES as FEATURE_NAMES
 
 _SCENARIO = """name: t2_scenario
 platform: linux
@@ -54,9 +54,8 @@ def test_heavier_mutations_never_add_activity(mutator: Mutator) -> None:
 def test_t2_scores_one_vector_per_process_over_the_agent_gate(tmp_path: Path) -> None:
     scenario = tmp_path / "t2.yaml"
     scenario.write_text(_SCENARIO, encoding="utf-8")
-    connect = {"type": "connect", "daddr_v4": [203, 0, 113, 9], "dport": 443}
-    events = [{**connect, "pid": 7, "ts_ns": i} for i in range(8)]
-    events.append({**connect, "pid": 8, "ts_ns": 0})  # one event: under the gate
+    events = [wire_connect(7, i, daddr="203.0.113.9", dport=443) for i in range(8)]
+    events.append(wire_connect(8, 0, daddr="203.0.113.9", dport=443))  # one event: under the gate
     card = run_robustness_evaluation(
         model=_CountModel(),
         scenario_yaml=scenario,

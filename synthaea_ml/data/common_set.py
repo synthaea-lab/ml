@@ -16,11 +16,33 @@ recent boundary, not the live state. Nothing at or after the event's own time co
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from synthaea_ml.features.rarity import CommonSetSnapshot, normalize_sha256
 from synthaea_ml.units import NS_PER_HOUR
+
+_HEX = set("0123456789abcdef")
+
+
+def normalize_sha256(value: object) -> str | None:
+    """The key the server's counters use: 64 lowercase hex characters, else `None`. The agent's
+    rarity extractor normalises a hash the same way (`ml::features::rarity::normalize_sha256`)."""
+    if not isinstance(value, str):
+        return None
+    lowered = value.strip().lower()
+    return lowered if len(lowered) == 64 and set(lowered) <= _HEX else None
+
+
+@dataclass(frozen=True)
+class CommonSetSnapshot:
+    """One published snapshot: the hashes seen on at least K hosts, and how many hosts the
+    fleet had reported when it was taken. The rarity features read it through the agent
+    (`synthaea_ml.rust_features.rarity_features`)."""
+
+    common: frozenset[str]
+    hosts_covered: int
+
 
 DEFAULT_K = 3
 """Hosts an image must have run on to be in the common set (the fleet-prevalence design's K)."""

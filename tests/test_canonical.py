@@ -45,7 +45,8 @@ def test_cmdline_str_is_the_argv_half():
 
 
 def test_ml_string_roundtrips_through_extract_features():
-    """The whole point: the canonical string is what the extractor tokenizes."""
-    from synthaea_ml.features.cmdline import token_count
+    """The whole point: the canonical string is what the extractor tokenizes (the agent's,
+    through `rust_features`: `token_count` is the fourth command-line feature)."""
+    from synthaea_ml.rust_features import cmdline_vector
 
-    assert token_count(ml_cmdline_from_record({"argv": ["a", "b", "c"]})) == 3
+    assert cmdline_vector(ml_cmdline_from_record({"argv": ["a", "b", "c"]}))[3] == 3

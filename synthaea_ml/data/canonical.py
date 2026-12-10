@@ -1,7 +1,7 @@
 """The one canonical command-line form shared by the agent and the training pipeline.
 
 Mirror of `schema::ExecEvent::ml_cmdline` (Rust). The cmdline feature extractor
-(`synthaea_ml.features.cmdline`, and its Rust twin) splits tokens on NUL; a
+(the agent's `ml::features::cmdline`, which `synthaea_ml.rust_features` calls) splits tokens on NUL; a
 space-joined string silently collapses `token_count` to 1 and inflates
 `max_token_length`, so every ML consumer must build its input through here rather
 than from a sensor's display `cmdline` string.

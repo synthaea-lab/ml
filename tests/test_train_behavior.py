@@ -13,17 +13,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from helpers import write_baseline_dataset
+from helpers import wire_connect, wire_exec, write_baseline_dataset, write_jsonl
 from siblings import needs, sibling
 
-from synthaea_ml.data.behavior_dataset import load_records, records_from_events
+from synthaea_ml.data.behavior_dataset import load_records
 from synthaea_ml.data.manifest import BEHAVIOR_CAPTURE_FILENAME
-from synthaea_ml.features import t1
+from synthaea_ml.feature_names import T1_FEATURE_NAMES
 from synthaea_ml.registry.training_record import (
     default_dataset_name,
     load_training_record,
     verify_training_record,
 )
+from synthaea_ml.rust_features import t1_vector
 from synthaea_ml.training import pipeline, train_behavior
 
 _START = datetime(2026, 10, 2, 10, 0, 0, tzinfo=UTC)
@@ -32,31 +33,19 @@ S = 1_000_000_000
 SCENARIO = sibling("scenarios", "scenarios", "linux", "beacon.yaml")
 
 
-def _meta(pid: int, ts: int, generation: int | None = None) -> dict:
-    meta = {"pid": pid, "ppid": 1, "timestamp_ns": ts, "comm": "x"}
-    if generation is not None:
-        meta["process_generation"] = generation
-    return meta
-
-
 def _exec(pid: int, ts: int, argv: list[str], parent: tuple[str, str], generation=None) -> dict:
-    return {
-        "type": "exec",
-        "meta": _meta(pid, ts, generation),
-        "argv": argv,
-        "image_path": argv[0],
-        "parent_comm": parent[0],
-        "parent_image_path": parent[1],
-    }
+    return wire_exec(
+        pid,
+        ts,
+        argv,
+        generation=generation,
+        parent_comm=parent[0],
+        parent_image_path=parent[1],
+    )
 
 
 def _connect(pid: int, ts: int, dport: int, generation=None) -> dict:
-    return {
-        "type": "connect",
-        "meta": _meta(pid, ts, generation),
-        "daddr": "10.0.0.1",
-        "dport": dport,
-    }
+    return wire_connect(pid, ts, dport=dport, generation=generation)
 
 
 def _capture(n: int = 40) -> list[dict]:
@@ -107,7 +96,7 @@ def test_one_record_per_incarnation_and_correlation_context(tmp_path: Path) -> N
     assert first["argv"][0] == "/usr/bin/tool0"
     assert len(first["correlation_features"]) == 8
     assert first["correlation_features"][1] == 1.0, "tool0 connected out (i % 3 == 0)"
-    assert len(t1.extract_features(first)) == t1.FEATURE_COUNT == 17
+    assert len(t1_vector(first)) == len(T1_FEATURE_NAMES) == 17
 
 
 def test_a_recycled_pid_yields_two_records_and_the_first_life_does_not_leak(
@@ -126,74 +115,42 @@ def test_a_recycled_pid_yields_two_records_and_the_first_life_does_not_leak(
     assert second["correlation_features"][1] == 0.0, "the old life's connect must not leak"
 
 
-def test_the_per_pid_window_gives_the_same_records_as_scanning_the_whole_capture() -> None:
-    """The builder takes each window from the pid's own events (a million-event capture made
-    the full scan quadratic); this is the full scan, kept here as the reference."""
-    import random
-
-    from synthaea_ml.features import correlation
-
-    def reference(events: list[dict], window_ns: int) -> list[dict]:
-        incarnations: dict[tuple[int, int | None], list[dict]] = {}
-        for e in events:
-            incarnations.setdefault((e["pid"], e.get("process_generation")), []).append(e)
-        out = []
-        for (pid, generation), own in sorted(
-            incarnations.items(), key=lambda kv: (kv[0][0], kv[0][1] is None, kv[0][1] or 0)
-        ):
-            execs = [e for e in own if e["type"] == "exec"]
-            if not execs:
-                continue
-            cutoff = max(e["ts_ns"] for e in own) - window_ns
-            window = [e for e in events if e["ts_ns"] >= cutoff]
-            features = correlation.extract_features(window, pid, generation)
-            if features[-1] < 1:
-                continue
-            exec_event = max(execs, key=lambda e: e["ts_ns"])
-            record = {k: v for k, v in exec_event.items() if k not in ("type", "ts_ns")}
-            record["correlation_features"] = features
-            out.append(record)
-        return out
-
-    rng = random.Random(7)
-    events: list[dict] = []
-    for i in range(300):
-        pid = rng.choice([10, 11, 12, 13, 14])  # few pids: recycling and interleaving
-        generation = rng.choice([None, 1, 2, 3])  # unstamped and stamped incarnations mixed
-        ts = i * 7 * S + rng.randrange(S)
-        kind = rng.choice(["exec", "connect", "fileopen", "exec"])
-        event = {"type": kind, "pid": pid, "ts_ns": ts}
-        if generation is not None:
-            event["process_generation"] = generation
-        if kind == "exec":
-            event.update(argv=[f"/usr/bin/t{i % 9}"], parent_comm="bash")
-        elif kind == "connect":
-            event.update(daddr_v4=["10.0.0.1"], dport=443 + i % 4)
-        else:
-            event.update(flags=1)
-        events.append(event)
-    events.sort(key=lambda e: e["ts_ns"])
-
-    for window_ns in (5 * S, 60 * S, 10_000 * S):
-        assert records_from_events(events, window_ns) == reference(events, window_ns)
+def _records(tmp_path: Path, events: list[dict], window_ns: int = 60 * S) -> list[dict]:
+    return load_records(write_jsonl(tmp_path / "events.jsonl", events), window_ns)
 
 
-def test_a_process_with_no_exec_yields_no_record() -> None:
-    events = [{"type": "connect", "pid": 9, "ts_ns": 1, "daddr_v4": ["1.2.3.4"], "dport": 80}]
-    assert records_from_events(events) == []
+def test_a_process_with_no_exec_yields_no_record(tmp_path: Path) -> None:
+    assert _records(tmp_path, [_connect(9, 1, 80)]) == []
 
 
-def test_the_window_ends_at_the_last_event_of_the_incarnation() -> None:
-    events = [
-        {"type": "exec", "pid": 5, "ts_ns": 0, "argv": ["/bin/x"]},
-        {"type": "connect", "pid": 5, "ts_ns": 100 * S, "daddr_v4": ["1.2.3.4"], "dport": 80},
-    ]
+def test_the_window_ends_at_the_last_event_of_the_incarnation(tmp_path: Path) -> None:
+    events = [_exec(5, 0, ["/bin/x"], ("bash", "/bin/bash")), _connect(5, 100 * S, 80)]
     # A 60 s window ending at the last event (100 s) no longer contains the exec at 0.
-    (record,) = records_from_events(events, window_ns=60 * S)
+    (record,) = _records(tmp_path, events, 60 * S)
     assert record["correlation_features"][0] == 0.0, "spawn_count: the exec fell out"
     assert record["correlation_features"][1] == 1.0, "connect_count"
-    (record,) = records_from_events(events, window_ns=200 * S)
+    (record,) = _records(tmp_path, events, 200 * S)
     assert record["correlation_features"][0] == 1.0
+
+
+def test_the_window_holds_the_pids_events_of_every_incarnation(tmp_path: Path) -> None:
+    """The training window is cut from the pid, then read for the incarnation: a later life's
+    events inside the window never count for the earlier one."""
+    events = [
+        _exec(7, 1 * S, ["/bin/a"], ("bash", "/bin/bash"), generation=1),
+        _connect(7, 2 * S, 80, generation=1),
+        _exec(7, 3 * S, ["/bin/b"], ("bash", "/bin/bash"), generation=2),
+        _connect(7, 4 * S, 81, generation=2),
+        _connect(7, 5 * S, 82, generation=2),
+    ]
+    first, second = _records(tmp_path, events)
+    assert first["correlation_features"][1] == 1.0
+    assert second["correlation_features"][1] == 2.0
+
+
+def test_a_capture_that_does_not_exist_is_named(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="capture not found"):
+        load_records(tmp_path / "nope.jsonl")
 
 
 # --- the trainer ----------------------------------------------------------------------
@@ -206,7 +163,7 @@ def test_train_behavior_end_to_end(tmp_path: Path) -> None:
 
     assert (out / "model.onnx").exists()
     metadata = json.loads((out / "model_metadata.json").read_text(encoding="utf-8"))
-    assert metadata["feature_bounds"]["feature_names"] == t1.FEATURE_NAMES
+    assert metadata["feature_bounds"]["feature_names"] == T1_FEATURE_NAMES
     assert len(metadata["feature_bounds"]["min_values"]) == 17
 
     record = load_training_record(out)

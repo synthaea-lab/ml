@@ -15,7 +15,7 @@ from helpers import write_baseline_dataset
 
 from synthaea_ml.data import aggregate_correlation
 from synthaea_ml.data.manifest import CORRELATION_DATASET_FILENAME, hash_hostname
-from synthaea_ml.features.correlation import FEATURE_NAMES
+from synthaea_ml.feature_names import CORRELATION_FEATURE_NAMES as FEATURE_NAMES
 from synthaea_ml.registry.layout import METADATA_FILENAME, MODEL_FILENAME
 from synthaea_ml.registry.training_record import load_training_record, verify_training_record
 from synthaea_ml.training import train_correlation

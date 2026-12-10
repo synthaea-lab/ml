@@ -49,15 +49,15 @@ from sklearn.metrics import roc_auc_score
 
 from synthaea_ml.calibration import calibrate_threshold
 from synthaea_ml.cli_logging import configure_cli_logging
-from synthaea_ml.data.behavior_dataset import (
-    DEFAULT_WINDOW_NS,
-    load_events,
-    load_records,
-    records_from_events,
-)
+from synthaea_ml.data.behavior_dataset import DEFAULT_WINDOW_NS, load_records
 from synthaea_ml.data.manifest import BEHAVIOR_CAPTURE_FILENAME
 from synthaea_ml.data.process_tree import descendants_of
-from synthaea_ml.features import correlation, lineage, t1
+from synthaea_ml.feature_names import (
+    CORRELATION_FEATURE_NAMES,
+    LINEAGE_FEATURE_NAMES,
+    T1_FEATURE_NAMES,
+)
+from synthaea_ml.rust_features import lineage_features, t1_vectors
 from synthaea_ml.training.config import BEHAVIOR_FOREST, BEHAVIOR_MIN_SAMPLES, CALIBRATION
 
 logger = logging.getLogger(__name__)
@@ -65,14 +65,18 @@ logger = logging.getLogger(__name__)
 # The baseline is the T1 vector without its lineage block: the lineage features come last.
 # The shipped T1 vector has no lineage; this tool is what justified that, and what
 # to re-run on a better capture, so it builds its own 23-column vector: T1 plus the lineage.
-BASELINE_FEATURE_COUNT = t1.FEATURE_COUNT
-MEASURED_FEATURE_COUNT = t1.FEATURE_COUNT + len(lineage.FEATURE_NAMES)
+BASELINE_FEATURE_COUNT = len(T1_FEATURE_NAMES)
+MEASURED_FEATURE_COUNT = len(T1_FEATURE_NAMES) + len(LINEAGE_FEATURE_NAMES)
 VARIANTS = {"without_lineage": BASELINE_FEATURE_COUNT, "with_lineage": MEASURED_FEATURE_COUNT}
 
 
-def measured_features(record: dict[str, Any]) -> list[float]:
-    """The 23-column vector this tool compares: the T1 vector, then the lineage block."""
-    return [*t1.extract_features(record), *lineage.extract_features(record)]
+def measured_features(records: list[dict[str, Any]]) -> list[list[float]]:
+    """The 23-column vector of each record this tool compares: the T1 vector, then the lineage
+    block, both asked of the agent in one batch each."""
+    return [
+        [*t1, *lineage]
+        for t1, lineage in zip(t1_vectors(records), lineage_features(records), strict=True)
+    ]
 
 
 TRAIN_FRACTION = 0.50
@@ -212,10 +216,10 @@ def malicious_matrix(
     members = descendants_of(capture, root_pid, start_ns, end_ns)
     records = [
         r
-        for r in records_from_events(load_events(capture), window_ns)
+        for r in load_records(capture, window_ns)
         if (r["pid"], r.get("process_generation")) in members and r["pid"] != root_pid
     ]
-    return np.array([measured_features(r) for r in records], dtype=np.float32).reshape(
+    return np.array(measured_features(records), dtype=np.float32).reshape(
         -1, MEASURED_FEATURE_COUNT
     )
 
@@ -231,9 +235,10 @@ def benign_matrix(dataset_dirs: list[Path]) -> np.ndarray:
     rows: dict[tuple[float, ...], None] = {}
     total = 0
     for directory in dataset_dirs:
-        for record in load_records(directory / BEHAVIOR_CAPTURE_FILENAME):
-            total += 1
-            rows[tuple(measured_features(record))] = None
+        records = load_records(directory / BEHAVIOR_CAPTURE_FILENAME)
+        total += len(records)
+        for vector in measured_features(records):
+            rows[tuple(vector)] = None
     logger.info("Benign capture: %d process incarnations -> %d distinct vectors", total, len(rows))
     return np.array(list(rows), dtype=np.float32).reshape(-1, MEASURED_FEATURE_COUNT)
 
@@ -285,7 +290,7 @@ def run(args: LineageGainArgs) -> None:
     notes = {
         "benign_datasets": [str(d / BEHAVIOR_CAPTURE_FILENAME) for d in args.benign_datasets],
         "malicious_capture": str(args.malicious_capture),
-        "correlation_features": len(correlation.FEATURE_NAMES),
+        "correlation_features": len(CORRELATION_FEATURE_NAMES),
         "reading": (
             "Positive gain means the 23-feature model separates the malicious runs from "
             "held-out benign activity better than the 17-feature one. The malicious runs "

@@ -54,17 +54,16 @@ import numpy as np
 import onnxruntime as ort
 
 from synthaea_ml import siblings
-from synthaea_ml.features.cmdline import FEATURE_NAMES as CMDLINE_FEATURE_NAMES
-from synthaea_ml.features.cmdline import extract_features
-from synthaea_ml.features.correlation import FEATURE_NAMES as CORRELATION_FEATURE_NAMES
-from synthaea_ml.features.sanity_samples import (
+from synthaea_ml.data.sanity_samples import (
     CORRELATION_SANITY_SAMPLES,
     LINUX_SANITY_SAMPLES,
     WINDOWS_SANITY_SAMPLES,
 )
+from synthaea_ml.feature_names import CMDLINE_FEATURE_NAMES, CORRELATION_FEATURE_NAMES
 from synthaea_ml.registry.codec import load_training_record
 from synthaea_ml.registry.layout import MODEL_RECORD_FILENAME
 from synthaea_ml.registry.provenance import verify_training_record
+from synthaea_ml.rust_features import cmdline_features
 
 REGISTRY = Path(__file__).resolve().parents[2] / "registry"
 BASELINES = Path(__file__).resolve().parents[2] / "datasets" / "baselines"
@@ -169,9 +168,7 @@ def sanity_matrix_for(model_dir: Path, input_arity: int) -> tuple[dict[str, str]
         return samples, feats
     if input_arity == CMDLINE_ARITY:
         samples = sanity_samples_for(model_dir)
-        feats = np.array(
-            [extract_features(cmdline) for cmdline in samples.values()], dtype=np.float32
-        )
+        feats = np.array(cmdline_features(list(samples.values())), dtype=np.float32)
         return samples, feats
     raise VerificationError(
         f"{model_dir}: no sanity samples for a {input_arity}-feature model "

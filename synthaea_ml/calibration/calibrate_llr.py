@@ -23,9 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from synthaea_ml.data.wire import normalize_for_behavior
-from synthaea_ml.features.behavior import extract_behavior_features
-from synthaea_ml.units import NS_PER_SECOND
+from synthaea_ml.rust_features import behavior_vectors
 
 # ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -141,25 +139,6 @@ LAPLACE_ALPHA = 0.5
 # ── Parsing ────────────────────────────────────────────────────────────────────
 
 
-def load_events(path: Path) -> list[dict]:
-    """Load and normalize raw events from an events.jsonl file."""
-    events = []
-    try:
-        with open(path, encoding="utf-8") as f:
-            for i, line in enumerate(f, 1):
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    events.append(normalize_for_behavior(json.loads(line)))
-                except json.JSONDecodeError as e:
-                    print(f"[warn] events.jsonl line {i} invalid: {e}", file=sys.stderr)
-    except FileNotFoundError:
-        print(f"[error] {path} not found — run the agent first.", file=sys.stderr)
-        sys.exit(1)
-    return events
-
-
 def load_malicious_pids(path: Path) -> set[int]:
     """Extract the alerted PIDs from an alerts.ndjson file."""
     pids: set[int] = set()
@@ -181,41 +160,6 @@ def load_malicious_pids(path: Path) -> set[int]:
             except json.JSONDecodeError:
                 pass
     return pids
-
-
-# ── Sliding windowing ──────────────────────────────────────────────────────────
-
-
-def group_by_pid_and_window(events: list[dict], window_ns: int) -> dict[int, list[list[float]]]:
-    """Group events by PID, slice into windows of window_ns nanoseconds, and
-    return the BehaviorVectors per PID (one vector per non-empty window)."""
-    by_pid: dict[int, list[dict]] = defaultdict(list)
-    for e in events:
-        if e.get("type") in ("exec", "connect", "fileopen"):
-            by_pid[e["pid"]].append(e)
-
-    bv_by_pid: dict[int, list[list[float]]] = {}
-
-    for pid, pid_events in by_pid.items():
-        pid_events.sort(key=lambda e: e["ts_ns"])
-        if not pid_events:
-            continue
-        vectors = []
-        window_start = pid_events[0]["ts_ns"]
-        window: list[dict] = []
-        for e in pid_events:
-            if e["ts_ns"] - window_start > window_ns:
-                if window:
-                    vectors.append(extract_behavior_features(window))
-                window_start = e["ts_ns"]
-                window = [e]
-            else:
-                window.append(e)
-        if window:
-            vectors.append(extract_behavior_features(window))
-        bv_by_pid[pid] = vectors
-
-    return bv_by_pid
 
 
 # ── Calibration ────────────────────────────────────────────────────────────────
@@ -384,13 +328,12 @@ def parse_args(argv: Sequence[str] | None = None) -> CalibrateLlrArgs:
 def run(args: CalibrateLlrArgs) -> int:
     """Compute the empirical LLRs and write the report; returns the exit status, 1 when the
     alerts name fewer malicious PIDs than required."""
-    events = load_events(args.events)
+    if not args.events.exists():
+        print(f"[error] {args.events} not found — run the agent first.", file=sys.stderr)
+        return 1
     malicious_pids = load_malicious_pids(args.alerts)
 
-    print(
-        f"[info] {len(events)} events loaded, {len(malicious_pids)} malicious PIDs: {malicious_pids}",
-        file=sys.stderr,
-    )
+    print(f"[info] {len(malicious_pids)} malicious PIDs: {malicious_pids}", file=sys.stderr)
 
     if len(malicious_pids) < args.min_malicious:
         print(
@@ -400,8 +343,9 @@ def run(args: CalibrateLlrArgs) -> int:
         )
         return 1
 
-    window_ns = args.window_s * NS_PER_SECOND
-    bv_by_pid = group_by_pid_and_window(events, window_ns)
+    # One vector per window of `--window` seconds of each process, from the agent's own
+    # `BehaviorVector` (the Bayes filter scores the same code).
+    bv_by_pid = behavior_vectors(args.events, float(args.window_s))
 
     n_benign = sum(len(v) for pid, v in bv_by_pid.items() if pid not in malicious_pids)
     n_malicious = sum(len(v) for pid, v in bv_by_pid.items() if pid in malicious_pids)

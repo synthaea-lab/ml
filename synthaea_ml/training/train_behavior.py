@@ -1,7 +1,7 @@
 """Trains the T1 behavior Isolation Forest on the 17 cmdline + correlation features (issue #617).
 
 T1 scores one process incarnation at a time on cmdline (9) + correlation (8) features
-(`synthaea_ml.features.t1`; the lineage is judged by rules). Unlike the T0
+(`synthaea_ml.rust_features.t1_vectors`; the lineage is judged by rules). Unlike the T0
 trainers it cannot learn from a `baseline.jsonl` of command lines: the correlation block
 needs pids and process generations, so its input is a raw agent capture of normal activity.
 
@@ -37,10 +37,11 @@ import numpy as np
 from synthaea_ml.cli_logging import configure_cli_logging
 from synthaea_ml.data.behavior_dataset import load_records
 from synthaea_ml.data.manifest import BEHAVIOR_CAPTURE_FILENAME
-from synthaea_ml.features import t1
+from synthaea_ml.feature_names import T1_FEATURE_NAMES
 from synthaea_ml.registry.codec import write_training_record
 from synthaea_ml.registry.dataset_binding import dataset_version_from_manifest
 from synthaea_ml.registry.layout import METADATA_FILENAME, MODEL_FILENAME
+from synthaea_ml.rust_features import t1_vectors
 from synthaea_ml.training.config import BEHAVIOR_FOREST, BEHAVIOR_MIN_SAMPLES, CALIBRATION
 from synthaea_ml.training.pipeline import (
     describe_card,
@@ -66,9 +67,10 @@ def load_matrix(dataset_dirs: Sequence[Path]) -> np.ndarray:
     rows: dict[tuple[float, ...], None] = {}
     total = 0
     for d in dataset_dirs:
-        for record in load_records(d / BEHAVIOR_CAPTURE_FILENAME):
-            total += 1
-            rows[tuple(t1.extract_features(record))] = None
+        records = load_records(d / BEHAVIOR_CAPTURE_FILENAME)
+        total += len(records)
+        for vector in t1_vectors(records):
+            rows[tuple(vector)] = None
     logger.info(
         "Behavior capture: %d process incarnations -> %d distinct vectors", total, len(rows)
     )
@@ -112,7 +114,7 @@ def run(args: TrainerArgs) -> None:
     X_train, X_cal = split_for_calibration(X)
     print(f"Split: {len(X_train)} training, {len(X_cal)} calibration")
 
-    forest = fit_calibrated_forest(X_train, X_cal, t1.FEATURE_NAMES, BEHAVIOR_FOREST)
+    forest = fit_calibrated_forest(X_train, X_cal, T1_FEATURE_NAMES, BEHAVIOR_FOREST)
     print(
         f"Conformal calibration: threshold={forest.calibration.threshold:.4f} "
         f"for <={CALIBRATION.fp_budget_per_endpoint_day} FP/endpoint/day"

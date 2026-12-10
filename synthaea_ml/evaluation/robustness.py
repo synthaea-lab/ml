@@ -18,21 +18,19 @@ import statistics
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from synthaea_ml.data.canonical import ml_cmdline_from_record
 from synthaea_ml.data.jsonl import InvalidLine, iter_jsonl
-from synthaea_ml.data.records import FlatEvent
-from synthaea_ml.data.wire import flatten_wire_event
 from synthaea_ml.evaluation.mutations.base import Intensity, Mutator
 from synthaea_ml.evaluation.mutations.cmdline import ALL_T0_MUTATORS
 from synthaea_ml.evaluation.mutations.correlation import ALL_T2_MUTATORS
 from synthaea_ml.evaluation.mutations.prng import LCG
 from synthaea_ml.evaluation.scenario_replay import load_expected_detections
-from synthaea_ml.features import correlation, t1
-from synthaea_ml.features.cmdline import extract_features
+from synthaea_ml.feature_names import CORRELATION_FEATURE_NAMES, T1_FEATURE_NAMES
 from synthaea_ml.hashing import sha256_file
 from synthaea_ml.registry.records import ExpectedDetection, MutationTestResult, RobustnessCard
+from synthaea_ml.rust_features import cmdline_vector, incarnation_records, t1_vector
 from synthaea_ml.timestamps import format_utc
 
 # Every mutator runs at each intensity, in this order: the LCG draws depend on it.
@@ -52,7 +50,7 @@ def _score_cmdline(model: Any, cmdline: str) -> float:
 
     IsolationForest convention: negative = more anomalous, positive = benign.
     """
-    return float(model.decision_function([extract_features(cmdline)])[0])
+    return float(model.decision_function([cmdline_vector(cmdline)])[0])
 
 
 def _score_record(model: Any, record: dict[str, Any], tier: str) -> float:
@@ -65,13 +63,13 @@ def _score_record(model: Any, record: dict[str, Any], tier: str) -> float:
     if tier == "T2":
         return float(model.decision_function([record["correlation_features"]])[0])
     if tier == "T1":
-        expected = getattr(model, "n_features_in_", t1.FEATURE_COUNT)
-        if expected != t1.FEATURE_COUNT:
+        expected = getattr(model, "n_features_in_", len(T1_FEATURE_NAMES))
+        if expected != len(T1_FEATURE_NAMES):
             raise ValueError(
-                f"T1 robustness needs a model trained on {t1.FEATURE_COUNT} features "
+                f"T1 robustness needs a model trained on {len(T1_FEATURE_NAMES)} features "
                 f"(cmdline + correlation); this model expects {expected}"
             )
-        return float(model.decision_function([t1.extract_features(record)])[0])
+        return float(model.decision_function([t1_vector(record)])[0])
     return _score_cmdline(model, ml_cmdline_from_record(record))
 
 
@@ -275,49 +273,48 @@ def _load_events_from_source(
         raise FileNotFoundError(f"events_source not found: {events_source}")
 
     records = [
-        _flat_record(record) for record in iter_jsonl(events_source, on_invalid=InvalidLine.SKIP)
+        _lift_identity(record) for record in iter_jsonl(events_source, on_invalid=InvalidLine.SKIP)
     ]
     events = [view for record in records if (view := _exec_view(record)) is not None]
     if with_context:
-        # Records with a pid and a type are the flat events `correlation` reads.
-        window = cast(
-            "list[FlatEvent]",
-            [record for record in records if "pid" in record and "type" in record],
-        )
-        _attach_correlation(events, window)
+        _attach_correlation(events, events_source)
     return events
+
+
+def _incarnation_vectors(events_source: Path) -> dict[tuple[int, int | None], list[float]]:
+    """The correlation vector of every process incarnation `(pid, process_generation)` of the
+    capture, each over the incarnation's own events, all of them, computed by the agent."""
+    return {
+        (r["pid"], r.get("process_generation")): r["correlation_features"]
+        for r in incarnation_records(events_source, window_s=None)
+    }
 
 
 def _load_processes(events_source: Path) -> list[dict[str, Any]]:
     """One correlation vector per process incarnation of `events_source`, taken as one
-    window, in order of first appearance. Windows under the agent's `MIN_EVENT_COUNT`
-    gate are never scored there, so they are not scored here."""
-    records = (
-        _flat_record(record) for record in iter_jsonl(events_source, on_invalid=InvalidLine.SKIP)
-    )
-    window: dict[tuple[int, int | None], list[FlatEvent]] = {}
-    for record in records:
-        if "pid" in record and "type" in record:
-            key = (record["pid"], record.get("process_generation"))
-            window.setdefault(key, []).append(cast("FlatEvent", record))
-    vectors = (
-        correlation.extract_features(events, pid, generation)
-        for (pid, generation), events in window.items()
-    )
-    gate = correlation.FEATURE_NAMES.index("event_count")
-    return [{"correlation_features": v} for v in vectors if v[gate] >= _T2_MIN_EVENT_COUNT]
+    window. Windows under the agent's `MIN_EVENT_COUNT` gate are never scored there, so they are
+    not scored here."""
+    gate = CORRELATION_FEATURE_NAMES.index("event_count")
+    return [
+        {"correlation_features": v}
+        for v in _incarnation_vectors(events_source).values()
+        if v[gate] >= _T2_MIN_EVENT_COUNT
+    ]
 
 
-def _flat_record(record: dict[str, Any]) -> dict[str, Any]:
-    """The record with the identity the agent's own events.jsonl nests under `meta`
-    lifted to the top level, so events the agent recorded carry their pid, incarnation and lineage
-    into the T1 tier. Baseline and hand-built records are already flat, and a wire event
-    of a type the flattener does not know is kept as it is."""
-    if "meta" in record:
-        flat = flatten_wire_event(record)
-        # A `FlatEvent` is a plain dict at run time: the record is returned as the flattener built it.
-        return cast("dict[str, Any]", flat) if flat is not None else record
-    return record
+def _lift_identity(record: dict[str, Any]) -> dict[str, Any]:
+    """The exec record with the identity the agent's own events.jsonl nests under `meta` lifted
+    to the top level, so events the agent recorded carry their pid and incarnation into the T1
+    tier. Baseline and hand-built records are already flat, and any other record is kept as it
+    is."""
+    meta = record.get("meta")
+    if record.get("type") != "exec" or not isinstance(meta, dict):
+        return record
+    lifted = {k: v for k, v in record.items() if k != "meta"}
+    lifted["pid"] = meta.get("pid")
+    if meta.get("process_generation") is not None:
+        lifted["process_generation"] = meta["process_generation"]
+    return lifted
 
 
 def _exec_view(record: dict[str, Any]) -> dict[str, Any] | None:
@@ -341,13 +338,15 @@ def _exec_view(record: dict[str, Any]) -> dict[str, Any] | None:
     return view
 
 
-def _attach_correlation(events: list[dict[str, Any]], window: list[FlatEvent]) -> None:
-    """Add `correlation_features` to every exec view that has a pid, computed over the
-    whole `window` and filtered by the view's `(pid, process_generation)`."""
+def _attach_correlation(events: list[dict[str, Any]], events_source: Path) -> None:
+    """Add `correlation_features` to every exec view that has a pid: the correlation vector of
+    its incarnation over the whole capture (zeros when the capture holds no event of it)."""
+    vectors = _incarnation_vectors(events_source)
+    empty = [0.0] * len(CORRELATION_FEATURE_NAMES)
     for event in events:
         if "pid" in event:
-            event["correlation_features"] = correlation.extract_features(
-                window, event["pid"], event.get("process_generation")
+            event["correlation_features"] = vectors.get(
+                (event["pid"], event.get("process_generation")), empty
             )
 
 

@@ -34,11 +34,12 @@ from sklearn.ensemble import IsolationForest
 
 from synthaea_ml.cli_logging import configure_cli_logging
 from synthaea_ml.data.baselines import load_cmdlines, unique_in_order
-from synthaea_ml.features.cmdline import FEATURE_NAMES, extract_features
-from synthaea_ml.features.sanity_samples import LINUX_SANITY_SAMPLES
+from synthaea_ml.data.sanity_samples import LINUX_SANITY_SAMPLES
+from synthaea_ml.feature_names import CMDLINE_FEATURE_NAMES as FEATURE_NAMES
 from synthaea_ml.registry.codec import write_training_record
 from synthaea_ml.registry.dataset_binding import dataset_version_from_manifest
 from synthaea_ml.registry.layout import METADATA_FILENAME, MODEL_FILENAME
+from synthaea_ml.rust_features import cmdline_features
 from synthaea_ml.training.config import CALIBRATION, CMDLINE_FOREST
 from synthaea_ml.training.pipeline import (
     describe_card,
@@ -82,7 +83,7 @@ def _run_sanity_check(clf: IsolationForest) -> None:
     test that the training loss did not collapse the boundary to a single sign."""
     print("\nSanity check (scikit-learn, before ONNX loading on the Rust side):")
     for label, cmdline in SANITY_CHECK_SAMPLES.items():
-        feats = np.array([extract_features(cmdline)], dtype=np.float32)
+        feats = np.array(cmdline_features([cmdline]), dtype=np.float32)
         score = clf.decision_function(feats)[0]
         pred = clf.predict(feats)[0]
         verdict = "ANOMALY" if pred == -1 else "normal"
@@ -114,7 +115,7 @@ def run(args: TrainerArgs) -> None:
         f"{len(cmdlines)} unique samples"
     )
 
-    X = np.array([extract_features(c) for c in cmdlines], dtype=np.float32)
+    X = np.array(cmdline_features(cmdlines), dtype=np.float32)
     X_train, X_cal = split_for_calibration(X)
     print(f"Split: {len(X_train)} training, {len(X_cal)} calibration")
 
