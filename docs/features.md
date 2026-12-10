@@ -6,6 +6,17 @@ twin in the agent's `crates/ml`, and both sides test against the same golden fil
 definition here without changing the Rust side, regenerating the golden and retraining, silently
 breaks every model trained on the old definition.
 
+## Moving to one definition (in progress)
+
+The agent now exports `cmdline` and `correlation` itself (`agent ml-features`), and
+[`synthaea_ml/rust_features.py`](../synthaea_ml/rust_features.py) calls it, so those two no longer
+need a Python copy. `tests/test_rust_features.py` shows the two agree to 1e-4 relative (it needs an
+agent binary: `SYNTHAEA_AGENT`, else `agent` on the `PATH`). The trainers, the robustness tests and
+`verify_onnx` still import `synthaea_ml.features.*`; switching them, then deleting the Python
+extractors, their goldens and `data/wire.py`, is the remaining work. The other extractors (T1,
+lineage, rarity, behaviour) are not exported yet. Regenerating the datasets and retraining waits on
+the decision about the ML term (agent#465).
+
 | Module | Width | Scores | Used by | Golden |
 | --- | ---: | --- | --- | --- |
 | [`cmdline`](../synthaea_ml/features/cmdline.py) | 9 | One command line | T0, T1, site models | `features_golden.jsonl` |
