@@ -9,11 +9,13 @@ description = "Synthaea ML space: features, training, calibration, evaluation, O
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-# The feature/calibration modules are pure stdlib; the heavier deps serve training,
-# export, and the ONNX oracle.
+# The features come from the agent binary (synthaea_ml.rust_features); these serve
+# training, export, and the ONNX oracle.
 dependencies = [
     "numpy>=1.26",
-    "scikit-learn>=1.4",
+    # <1.10: scikit-learn 1.10.0 removed PassiveAggressiveClassifier, which skl2onnx 1.20.0
+    # imports at load ("cannot import name"); lift the cap once a skl2onnx release copes.
+    "scikit-learn>=1.4,<1.10",
     "skl2onnx>=1.16",
     "onnxruntime>=1.17",
     "PyYAML>=6.0",
