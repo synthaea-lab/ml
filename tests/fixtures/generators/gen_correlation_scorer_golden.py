@@ -4,14 +4,13 @@
     crates/ml/tests/fixtures/correlation_scorer_golden.jsonl  (events -> onnxruntime score)
 
 The `verify_onnx` seam for the T2 *inference path*, the counterpart of
-`gen_scorer_golden.py` for T0. It pins the Rust `ort` score (via `ml::CorrelationScorer`,
-which extracts the vector from an `EventBus`) to the Python onnxruntime score computed
-from the same events through `synthaea_ml.features.correlation` — the definitions the
-Rust side mirrors.
+`gen_scorer_golden.py` for T0. It pins the Rust `Forest` score (via `ml::CorrelationScorer`,
+which extracts the vector from an `EventBus`) to the Python onnxruntime score computed from the
+same events through the agent's export (`synthaea_ml.rust_features`, so an agent binary is
+needed).
 
 Cases are *event lists*, not raw vectors: that exercises the whole chain
-(events -> per-pid window -> 8-feature vector -> model), the same shape as
-`features_golden.jsonl`. Each golden line is `{"events": [...], "pid": N, "score": f}`;
+(events -> per-pid window -> 8-feature vector -> model). Each golden line is `{"events": [...], "pid": N, "score": f}`;
 `score` is `null` for windows below the Rust-side `MIN_EVENT_COUNT` gate (the model is
 never asked, the scorer returns `None`).
 
@@ -35,8 +34,11 @@ from skl2onnx import to_onnx
 from sklearn.ensemble import IsolationForest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+import tempfile
+
 from synthaea_ml import siblings
-from synthaea_ml.features.correlation import FEATURE_NAMES, extract_features
+from synthaea_ml.feature_names import CORRELATION_FEATURE_NAMES as FEATURE_NAMES
+from synthaea_ml.rust_features import correlation_vectors
 
 OUT_DIR = siblings.path("agent", "crates", "ml", "tests", "fixtures")
 MIN_EVENT_COUNT = 3  # mirror of ml::scorer::correlation::MIN_EVENT_COUNT
@@ -44,6 +46,33 @@ GATE_IDX = FEATURE_NAMES.index("event_count")
 
 MS = 1_000_000
 S = 1_000_000_000
+
+
+def _wire(event):
+    """The `schema::Event` line of one of the flat events below (the Rust test converts them
+    the same way)."""
+    meta = {
+        "pid": event["pid"],
+        "ppid": 1,
+        "user": {"os": "unix", "uid": 1000, "gid": 1000},
+        "timestamp_ns": event["ts_ns"],
+        "comm": "x",
+    }
+    if event["type"] == "exec":
+        return {"type": "exec", "meta": meta, "image_path": "/bin/x", "cmdline": "x", "argv": ["x"]}
+    if event["type"] == "connect":
+        daddr = ".".join(str(b) for b in event["daddr_v4"])
+        return {"type": "connect", "meta": meta, "daddr": daddr, "dport": event["dport"]}
+    return {"type": "file_open", "meta": meta, "path": "/tmp/w", "flags": event["flags"]}
+
+
+def extract_features(events, pid):
+    """The agent's correlation vector of `pid` over `events` (zeros when it has none)."""
+    with tempfile.TemporaryDirectory() as directory:
+        capture = Path(directory) / "events.jsonl"
+        capture.write_text("".join(json.dumps(_wire(e)) + "\n" for e in events))
+        by_pid = {v["pid"]: v["features"] for v in correlation_vectors(capture, window_s=3600.0)}
+    return by_pid.get(pid, [0.0] * len(FEATURE_NAMES))
 
 
 def exec_ev(pid, ts_ns):

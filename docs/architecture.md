@@ -16,7 +16,7 @@ those models and everything that justifies shipping one:
 | `model_metadata.json` | next to the model | The agent's scorer: conformal threshold and per-feature bounds |
 | `model_record.json` | next to the model | [`verify_onnx`](../synthaea_ml/export/verify_onnx.py) and the robustness gate: dataset hashes, robustness cards, scenario replays, hyperparameters |
 | `card.md` | next to the model | Reviewers: purpose, data, metrics, limitations |
-| Golden fixtures | [`tests/fixtures/`](../tests/fixtures/README.md) and the agent's `crates/ml/tests/fixtures/` | The parity tests on both sides |
+| Golden fixtures | the agent's `crates/ml/tests/fixtures/` (features, scores, attribution) and [`tests/fixtures/`](../tests/fixtures/README.md) | The agent's tests; the scorer goldens are written by this repository's generators |
 | Calibration reports | [`reports/calibration/`](../reports/README.md) | The likelihood-ratio constants of the agent's correlator |
 
 The models are grouped in tiers by what they score:
@@ -29,15 +29,15 @@ The models are grouped in tiers by what they score:
 | Site | One command line, per tenant | 9 command-line, or 9 + 2 rarity | [`train_site_model`](../synthaea_ml/training/train_site_model.py), [`train_site_rarity`](../synthaea_ml/training/train_site_rarity.py) |
 
 T3 (fleet rarity and per-site baselines) runs on the control plane. This repository holds the
-rarity feature definition and the per-site trainers that consume a site corpus exported from
+point-in-time rarity snapshots and the per-site trainers that consume a site corpus exported from
 it, not the fleet service itself.
 
 ## Package map
 
 | Subpackage | Responsibility |
 | --- | --- |
-| [`data/`](../synthaea_ml/data) | Reading agent captures and baselines ([`jsonl`](../synthaea_ml/data/jsonl.py), [`wire`](../synthaea_ml/data/wire.py), [`canonical`](../synthaea_ml/data/canonical.py)), building datasets ([`capture_to_baseline`](../synthaea_ml/data/capture_to_baseline.py), [`aggregate_correlation`](../synthaea_ml/data/aggregate_correlation.py), [`behavior_dataset`](../synthaea_ml/data/behavior_dataset.py), [`common_set`](../synthaea_ml/data/common_set.py)), the dataset [`manifest`](../synthaea_ml/data/manifest.py), and the [process trees](../synthaea_ml/data/process_tree.py) a capture's ancestry rebuilds |
-| [`features/`](../synthaea_ml/features) | Feature extractors, each the reference for a Rust twin in the agent |
+| [`data/`](../synthaea_ml/data) | Reading baselines ([`jsonl`](../synthaea_ml/data/jsonl.py), [`canonical`](../synthaea_ml/data/canonical.py)), the [sanity samples](../synthaea_ml/data/sanity_samples.py), building datasets ([`capture_to_baseline`](../synthaea_ml/data/capture_to_baseline.py), [`aggregate_correlation`](../synthaea_ml/data/aggregate_correlation.py), [`behavior_dataset`](../synthaea_ml/data/behavior_dataset.py), [`common_set`](../synthaea_ml/data/common_set.py)), the dataset [`manifest`](../synthaea_ml/data/manifest.py), and the [process trees](../synthaea_ml/data/process_tree.py) a capture's ancestry rebuilds |
+| [`rust_features`](../synthaea_ml/rust_features.py), [`feature_names`](../synthaea_ml/feature_names.py) | The features, computed by the agent (`agent ml-features`), and their names |
 | [`calibration/`](../synthaea_ml/calibration) | Conformal thresholds and feature bounds ([`calibrate_conformal`](../synthaea_ml/calibration/calibrate_conformal.py)); empirical likelihood ratios ([`calibrate_llr`](../synthaea_ml/calibration/calibrate_llr.py)) |
 | [`training/`](../synthaea_ml/training) | The shared [configuration](../synthaea_ml/training/config.py) and [pipeline steps](../synthaea_ml/training/pipeline.py), and one entry point per trainer |
 | [`evaluation/`](../synthaea_ml/evaluation) | [Scenario replay](../synthaea_ml/evaluation/scenario_replay.py), [robustness](../synthaea_ml/evaluation/robustness.py) with its [mutators](../synthaea_ml/evaluation/mutations) and [gate](../synthaea_ml/evaluation/robustness_cli.py), the [lineage-gain measurement](../synthaea_ml/evaluation/t1_lineage_gain.py), and an [ONNX model adapter](../synthaea_ml/evaluation/onnx_model.py) |
@@ -65,13 +65,12 @@ flowchart BT
   export["export"] --> registry & features & base
 ```
 
-- `data` and `features` use each other: `features.t1` reads the canonical command line from
-  `data.canonical`, and `data.common_set` builds `features.rarity` snapshots. Neither imports
-  anything above them.
+- `rust_features` reads the canonical command line from `data.canonical`; `data` builds its
+  datasets through `rust_features`. Neither imports anything above them.
 - The record types live in `registry.records`; `calibration` re-exports `ConformalCalibration`
   and `FeatureBounds` from there, so the registry owns its schema.
 - Shared values that several layers need live below the trainers: the sanity samples in
-  [`features/sanity_samples.py`](../synthaea_ml/features/sanity_samples.py), the
+  [`data/sanity_samples.py`](../synthaea_ml/data/sanity_samples.py), the
   hyperparameters and thresholds in [`training/config.py`](../synthaea_ml/training/config.py).
 - [`tests/test_import_direction.py`](../tests/test_import_direction.py) enforces the two rules
   that matter most: importing `export.verify_onnx` loads no `synthaea_ml.training` module, and
@@ -117,12 +116,11 @@ flowchart LR
 
 ## Parity with the agent
 
-Every feature vector is defined twice: in `synthaea_ml/features/` and in the agent's
-`crates/ml`. A model trained on Python vectors scores correctly on the endpoint only if Rust
-builds the same vector from the same event, so each extractor is pinned by a golden file that
-both test suites read. The same holds for the canonical command-line form, the ONNX inference
-path and score attribution. [features.md](features.md) lists each seam and
-[testing.md](testing.md#golden-fixtures) its fixture.
+Every feature vector is defined once, in the agent's `crates/ml`, and this repository asks the
+agent for it ([features.md](features.md)): a model is trained on the numbers it is scored on.
+What is still written on both sides is pinned by golden files: the canonical command-line form
+(`data/canonical.py`, `test_canonical`), the ONNX inference path and score attribution
+([testing.md](testing.md#golden-fixtures)).
 
 ## Known gaps
 

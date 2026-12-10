@@ -36,16 +36,12 @@ under `meta`, and the event kind is a snake_case `type` tag:
 {"type": "file_open", "meta": {"pid": 4242, "timestamp_ns": 1757420000200000000}, "path": "/tmp/out", "flags": 577}
 ```
 
-The feature extractors were written against a flat shape instead (`pid` and `ts_ns` at top
-level, a `fileopen` tag). [`data/wire.py`](../synthaea_ml/data/wire.py) is the single place
-that translates one into the other, with two translators that deliberately disagree:
-
-| Translator | Used by | Behavior |
-| --- | --- | --- |
-| `flatten_wire_event` | `aggregate_correlation`, `behavior_dataset`, robustness on a capture | Keeps only `exec`, `connect`, `file_open` and `network_flow`; drops events without `meta`; keeps `process_generation` and, on `exec`, `argv`, `cmdline`, `image_path`, `parent_comm`, `parent_image_path`; keeps `daddr` verbatim as a one-element `daddr_v4`. This is the parity path the Rust side is tested against. |
-| `normalize_for_behavior` | `calibrate_llr` | Keeps every field and unknown types, passes already-flat events through, defaults a missing pid or timestamp to 0, and splits a dotted-decimal `daddr` into four octets so the behavior features can tell internal from external destinations. |
-
-[`tests/test_wire.py`](../tests/test_wire.py) pins both and the inputs on which they differ.
+The agent parses a capture itself when it computes features from it (`agent ml-features
+correlation`, `incarnations`, `behavior`): `schema::Event` is the only parser, so the training
+reads a capture exactly as the agent does. A line that is not an event is skipped and counted on
+stderr, which [`rust_features`](../synthaea_ml/rust_features.py) logs at `INFO`; a byte that is not
+UTF-8 is replaced and the line kept. Until 2026-12 this repository flattened the events itself
+(`data/wire.py`), into a shape its Python extractors read; both are gone.
 
 ### Reading JSON Lines
 
@@ -58,14 +54,16 @@ capture leaves, is an invalid line like any other.
 | Reader | Policy |
 | --- | --- |
 | Baselines for the T0 trainers ([`data/baselines.py`](../synthaea_ml/data/baselines.py)) | `RAISE` |
-| `capture_to_baseline`, `aggregate_correlation` | `WARN` |
-| `behavior_dataset`, robustness events source | `SKIP` |
+| `capture_to_baseline` | `WARN` |
+| robustness events source (the exec records it mutates) | `SKIP` |
+| `aggregate_correlation`, `behavior_dataset`, `calibrate_llr`, the robustness correlation context | read by the agent: skipped, counted on stderr |
 
 ### The canonical command line
 
 The command-line features split tokens on NUL. Training and inference must therefore build the
 same string from an exec record, and [`data/canonical.py`](../synthaea_ml/data/canonical.py)
-is the Python mirror of the agent's `ExecEvent::ml_cmdline`:
+is the Python mirror of the agent's `ExecEvent::ml_cmdline` (the one rule still written twice: it
+turns a baseline or a mutated record into the string the agent is asked about):
 
 - with a non-empty `argv` (Linux): each token followed by `\0`, like `/proc/<pid>/cmdline`;
 - without `argv` (Windows ETW): the flat `cmdline` verbatim, as one token, with no terminator.

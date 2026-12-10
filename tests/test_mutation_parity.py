@@ -1,8 +1,7 @@
 """Golden parity test: mutation features must match mutation_parity_golden.jsonl.
 
-The Rust counterpart (crates/ml/tests/mutation_parity.rs) consumes the same file
-— if either test breaks, one implementation has drifted. This validates that
-Python and Rust extract identical features from mutated events.
+The features come from the agent (`rust_features`), so this pins the Python mutators: the same
+mutated command lines, and the agent's numbers for them.
 """
 
 from pathlib import Path
@@ -19,7 +18,7 @@ from synthaea_ml.evaluation.mutations.cmdline import (
     TokenSplittingMutator,
 )
 from synthaea_ml.evaluation.mutations.prng import LCG
-from synthaea_ml.features.cmdline import extract_features
+from synthaea_ml.rust_features import cmdline_vector
 
 GOLDEN = Path(__file__).resolve().parent / "fixtures" / "mutation_parity_golden.jsonl"
 
@@ -69,11 +68,11 @@ def test_mutation_features_match_golden(row: dict) -> None:
 
     # Extract features from original
     cmdline_original = ml_cmdline_from_record(original)
-    features_original = extract_features(cmdline_original)
+    features_original = cmdline_vector(cmdline_original)
 
     # Extract features from mutated
     cmdline_mutated = ml_cmdline_from_record(mutated)
-    features_mutated = extract_features(cmdline_mutated)
+    features_mutated = cmdline_vector(cmdline_mutated)
 
     # Validate features match golden (with small tolerance for floating point)
     assert len(features_original) == len(expected_features_original), (

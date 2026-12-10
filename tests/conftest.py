@@ -10,6 +10,30 @@ from pathlib import Path
 import pytest
 from helpers import RobustnessStub, SiteRarityRun, write_site_corpus
 
+from synthaea_ml import rust_features, siblings
+
+
+@pytest.fixture(autouse=True)
+def _agent_binary_or_skip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that asks the agent for features (`rust_features`) is skipped when there is no
+    agent binary, unless `SYNTHAEA_REQUIRE_SIBLINGS=1` (CI), where it fails: the features are
+    the agent's, so these tests must never go quietly missing where they are supposed to run."""
+    try:
+        rust_features.agent_binary()
+    except rust_features.AgentNotFoundError as missing:
+        if siblings.required():
+            return
+        real = rust_features._command
+        reason = f"needs the agent binary: {missing}"
+
+        def skip(args):  # type: ignore[no-untyped-def]
+            try:
+                return real(args)
+            except rust_features.AgentNotFoundError:
+                pytest.skip(reason)
+
+        monkeypatch.setattr(rust_features, "_command", skip)
+
 
 @pytest.fixture
 def robustness_stub(monkeypatch: pytest.MonkeyPatch) -> RobustnessStub:

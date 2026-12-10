@@ -318,15 +318,14 @@ def test_the_platform_pools_partition_the_cross_platform_pool() -> None:
 
 def test_a_none_lineage_and_a_missing_lineage_extract_identical_features() -> None:
     """`RemoveLineageMutator` sets the fields to `None` instead of deleting the keys;
-    the extractor (and the Rust side, where both are `Option::None`) must not tell the
-    difference, or a sensor without parent tracking would score differently from a
-    mutated record."""
-    from synthaea_ml.features import lineage
+    the agent's extractor (where both are `Option::None`) must not tell the difference, or a
+    sensor without parent tracking would score differently from a mutated record."""
+    from synthaea_ml.rust_features import lineage_vector
 
     full = {"parent_comm": "nginx", "parent_image_path": "/usr/sbin/nginx"}
     stripped = RemoveLineageMutator().mutate(full, "heavy", LCG(seed=1))
     assert stripped["parent_comm"] is None
-    assert lineage.extract_features(stripped) == lineage.extract_features({})
+    assert lineage_vector(stripped) == lineage_vector({})
 
 
 def _seeds_results(

@@ -3,15 +3,14 @@
     crates/ml/tests/fixtures/cmdline_scorer.onnx    (a small 9-feature IsolationForest)
     crates/ml/tests/fixtures/scorer_golden.json     (cmdline -> onnxruntime score)
 
-This is the `verify_onnx` seam for the *inference path* (distinct from the feature
-parity of features_golden.jsonl and the attribution parity of
-attribution_golden.json): it pins the Rust `ort` score to the Python onnxruntime
-score, so `crates/ml`'s CmdlineScorer and the training-side runtime agree on the same
-model and the same feature extractor.
+This is the `verify_onnx` seam for the *inference path* (distinct from the attribution
+parity of attribution_golden.json): it pins the Rust `Forest` score to the Python
+onnxruntime score, so `crates/ml`'s CmdlineScorer and the training-side runtime agree on the
+same model.
 
-The model is trained on features extracted (via synthaea_ml.features.cmdline — the
-same definitions the Rust side mirrors) from a set of benign-ish command lines, so the
-learned boundary is meaningful rather than random. Exported through the real skl2onnx
+The model is trained on the agent's own features (`synthaea_ml.rust_features`, so an agent
+binary is needed) of a set of benign-ish command lines, so the learned boundary is meaningful
+rather than random. Exported through the real skl2onnx
 converter at the opsets production models use.
 
 Run from the ml repository root with a venv holding numpy, scikit-learn, skl2onnx, onnx,
@@ -31,7 +30,7 @@ from sklearn.ensemble import IsolationForest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from synthaea_ml import siblings
-from synthaea_ml.features.cmdline import extract_features
+from synthaea_ml.rust_features import cmdline_features
 
 OUT_DIR = siblings.path("agent", "crates", "ml", "tests", "fixtures")
 
@@ -76,7 +75,7 @@ GOLDEN_CMDLINES = [
 ]
 
 model = IsolationForest(n_estimators=20, max_samples=16, random_state=17)
-train_x = np.array([extract_features(c) for c in TRAIN_CMDLINES], dtype=np.float32)
+train_x = np.array(cmdline_features(TRAIN_CMDLINES), dtype=np.float32)
 model.fit(train_x)
 
 onnx_model = to_onnx(model, train_x, target_opset={"ai.onnx.ml": 3, "": 18})
@@ -86,14 +85,12 @@ model_path.write_bytes(onnx_model.SerializeToString())
 sess = onnxruntime.InferenceSession(model_path.read_bytes(), providers=["CPUExecutionProvider"])
 cases = []
 for cmdline in GOLDEN_CMDLINES:
-    x = np.array([extract_features(cmdline)], dtype=np.float32)
+    x = np.array(cmdline_features([cmdline]), dtype=np.float32)
     score = float(sess.run(["scores"], {"X": x})[0].reshape(-1)[0])
     cases.append({"cmdline": cmdline, "score": score})
 
 # Sanity: onnxruntime and scikit-learn must agree (the training-side verify_onnx).
-skl = model.decision_function(
-    np.array([extract_features(c) for c in GOLDEN_CMDLINES], dtype=np.float32)
-)
+skl = model.decision_function(np.array(cmdline_features(GOLDEN_CMDLINES), dtype=np.float32))
 onnx = np.array([c["score"] for c in cases])
 assert np.allclose(skl, onnx, atol=1e-5), f"onnx vs sklearn diverge:\n{skl=}\n{onnx=}"
 

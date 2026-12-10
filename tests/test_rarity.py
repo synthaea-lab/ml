@@ -1,4 +1,5 @@
-"""Rarity feature and its point-in-time derivation (issue #640)."""
+"""The point-in-time derivation of the rarity snapshots (issue #640). The feature itself is the
+agent's: `tests/test_rust_features.py`."""
 
 from __future__ import annotations
 
@@ -7,9 +8,10 @@ import random
 import pytest
 from helpers import write_site_corpus
 
-from synthaea_ml.data.common_set import DEFAULT_INTERVAL_NS, point_in_time_snapshots
-from synthaea_ml.features import rarity
-from synthaea_ml.features.rarity import CommonSetSnapshot
+from synthaea_ml.data.common_set import (
+    DEFAULT_INTERVAL_NS,
+    point_in_time_snapshots,
+)
 
 DAY = DEFAULT_INTERVAL_NS
 H1 = "a" * 64
@@ -23,30 +25,6 @@ def record(agent: str, day: float, sha: str | None = H1, event_type: str = "exec
     if sha is not None:
         event["sha256"] = sha
     return {"timestamp": stamp, "event_type": event_type, "event": event, "agent_id": agent}
-
-
-# --- the feature ---------------------------------------------------------------------
-
-
-def test_the_feature_distinguishes_rare_from_no_basis_to_say() -> None:
-    snap = CommonSetSnapshot(common=frozenset({H1}), hosts_covered=10)
-    assert rarity.extract_features(H1, snap, min_hosts=5) == [1.0, 1.0]  # known, common
-    assert rarity.extract_features(H2, snap, min_hosts=5) == [1.0, 0.0]  # known, rare
-    assert rarity.extract_features(None, snap, min_hosts=5) == [0.0, 0.0]  # no hash
-    assert rarity.extract_features(H1, None, min_hosts=5) == [0.0, 0.0]  # no snapshot yet
-
-
-def test_a_snapshot_over_too_few_hosts_withholds_the_evidence() -> None:
-    """A fleet that just enrolled: every binary would look rare. The fleet-prevalence design withholds it."""
-    thin = CommonSetSnapshot(common=frozenset(), hosts_covered=2)
-    assert rarity.extract_features(H2, thin, min_hosts=5) == [0.0, 0.0]
-
-
-def test_hashes_are_normalized_like_the_servers_counters() -> None:
-    snap = CommonSetSnapshot(common=frozenset({H1}), hosts_covered=9)
-    assert rarity.extract_features(H1.upper(), snap, 1) == [1.0, 1.0]
-    assert rarity.extract_features("not-a-hash", snap, 1) == [0.0, 0.0]
-    assert rarity.extract_features(12345, snap, 1) == [0.0, 0.0]
 
 
 # --- point in time ------------------------------------------------------------------

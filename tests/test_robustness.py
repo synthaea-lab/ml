@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from helpers import wire_connect, wire_exec
 from sklearn.ensemble import IsolationForest
 
 from synthaea_ml.evaluation.robustness import (
@@ -17,7 +18,7 @@ from synthaea_ml.evaluation.robustness import (
     _score_record,
     run_robustness_evaluation,
 )
-from synthaea_ml.features.cmdline import extract_features
+from synthaea_ml.rust_features import cmdline_features
 
 
 @pytest.fixture
@@ -29,7 +30,7 @@ def dummy_model():
         "ls\0-la\0",
         "whoami\0",
     ]
-    X = np.array([extract_features(s) for s in benign_samples], dtype=np.float32)
+    X = np.array(cmdline_features(benign_samples), dtype=np.float32)
 
     clf = IsolationForest(n_estimators=10, contamination=0.1, random_state=42)
     clf.fit(X)
@@ -227,21 +228,14 @@ def test_t1_loader_keeps_lineage_and_computes_correlation_context(tmp_path: Path
     _write_jsonl(
         src,
         [
-            {
-                "type": "exec",
-                "pid": 7,
-                "ts_ns": 1_000_000_000,
-                "argv": ["sh"],
-                "parent_comm": "nginx",
-                "parent_image_path": "/usr/sbin/nginx",
-            },
-            {
-                "type": "connect",
-                "pid": 7,
-                "ts_ns": 3_000_000_000,
-                "daddr_v4": [10, 0, 0, 1],
-                "dport": 4444,
-            },
+            wire_exec(
+                7,
+                1_000_000_000,
+                ["sh"],
+                parent_comm="nginx",
+                parent_image_path="/usr/sbin/nginx",
+            ),
+            wire_connect(7, 3_000_000_000),
         ],
     )
     plain = _load_events_from_source(src)
@@ -259,30 +253,14 @@ def test_t1_loader_keeps_a_recycled_pids_earlier_life_out_of_the_context(tmp_pat
     _write_jsonl(
         src,
         [
-            {"type": "exec", "pid": 7, "process_generation": 1, "ts_ns": 1, "argv": ["a"]},
-            {
-                "type": "connect",
-                "pid": 7,
-                "process_generation": 1,
-                "ts_ns": 2,
-                "daddr_v4": [10, 0, 0, 1],
-                "dport": 80,
-            },
-            {"type": "exec", "pid": 7, "process_generation": 2, "ts_ns": 3, "argv": ["b"]},
+            wire_exec(7, 1, ["a"], generation=1),
+            wire_connect(7, 2, dport=80, generation=1),
+            wire_exec(7, 3, ["b"], generation=2),
         ],
     )
     events = _load_events_from_source(src, with_context=True)
     second_life = next(e for e in events if e["process_generation"] == 2)
     assert second_life["correlation_features"][1] == 0.0, "the old life's connect must not leak"
-
-
-def _wire_exec(pid: int, generation: int | None, ts: int, **fields) -> dict:
-    """One exec event the way the agent's events.jsonl serializes it: identity nested
-    under `meta`, lineage beside the command line."""
-    meta = {"pid": pid, "ppid": 1, "timestamp_ns": ts, "comm": "sh"}
-    if generation is not None:
-        meta["process_generation"] = generation
-    return {"type": "exec", "meta": meta, **fields}
 
 
 def test_a_real_agent_capture_carries_lineage_and_incarnation_into_the_t1_tier(
@@ -294,28 +272,17 @@ def test_a_real_agent_capture_carries_lineage_and_incarnation_into_the_t1_tier(
     _write_jsonl(
         src,
         [
-            _wire_exec(
+            wire_exec(
                 7,
-                1,
                 1_000_000_000,
-                argv=["sh", "-c", "id"],
+                ["sh", "-c", "id"],
+                generation=1,
                 image_path="/bin/sh",
                 parent_comm="nginx",
                 parent_image_path="/usr/sbin/nginx",
             ),
-            {
-                "type": "connect",
-                "meta": {
-                    "pid": 7,
-                    "ppid": 1,
-                    "timestamp_ns": 2_000_000_000,
-                    "comm": "sh",
-                    "process_generation": 1,
-                },
-                "daddr": "10.0.0.1",
-                "dport": 4444,
-            },
-            _wire_exec(7, 2, 3_000_000_000, argv=["ls"], parent_comm="bash"),
+            wire_connect(7, 2_000_000_000, generation=1),
+            wire_exec(7, 3_000_000_000, ["ls"], generation=2, parent_comm="bash"),
         ],
     )
     events = _load_events_from_source(src, with_context=True)
@@ -326,21 +293,6 @@ def test_a_real_agent_capture_carries_lineage_and_incarnation_into_the_t1_tier(
     assert first["correlation_features"][1] == 1.0, "the first life connected out"
     second = next(e for e in events if e["process_generation"] == 2)
     assert second["correlation_features"][1] == 0.0, "the second life did not"
-
-
-def test_a_wire_capture_without_lineage_flattens_as_it_always_did() -> None:
-    from synthaea_ml.data.wire import flatten_wire_event
-
-    flat = flatten_wire_event(
-        {"type": "connect", "meta": {"pid": 3, "timestamp_ns": 9}, "daddr": "1.2.3.4", "dport": 80}
-    )
-    assert flat == {
-        "type": "connect",
-        "pid": 3,
-        "ts_ns": 9,
-        "daddr_v4": ["1.2.3.4"],
-        "dport": 80,
-    }
 
 
 def test_load_events_from_source(tmp_path: Path) -> None:

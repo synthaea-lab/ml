@@ -14,11 +14,11 @@ import onnx
 import pytest
 from helpers import cmdline_rows
 
-from synthaea_ml.features import cmdline
+from synthaea_ml.feature_names import CMDLINE_FEATURE_NAMES
 from synthaea_ml.training import pipeline
 from synthaea_ml.training.config import CMDLINE_FOREST
 
-NAMES = list(cmdline.FEATURE_NAMES)
+NAMES = list(CMDLINE_FEATURE_NAMES)
 
 
 def _forest() -> pipeline.CalibratedForest:

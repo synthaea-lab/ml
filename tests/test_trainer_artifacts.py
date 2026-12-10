@@ -24,7 +24,8 @@ from test_train_behavior import _write_dataset as _write_behavior_dataset
 
 from synthaea_ml.calibration import calibrate_threshold, compute_feature_bounds
 from synthaea_ml.data.baselines import load_cmdlines, unique_in_order
-from synthaea_ml.features import cmdline, t1
+from synthaea_ml.feature_names import CMDLINE_FEATURE_NAMES, T1_FEATURE_NAMES
+from synthaea_ml.rust_features import cmdline_features
 from synthaea_ml.training import train_behavior, train_linux, train_windows
 
 _START = datetime(2026, 9, 11, 10, 0, 0, tzinfo=UTC)
@@ -107,8 +108,8 @@ def test_the_cmdline_trainers_write_the_reference_artifacts(
     _run(module, dataset, out)
 
     samples = unique_in_order(load_cmdlines(dataset, platform))
-    x = np.array([cmdline.extract_features(s) for s in samples], dtype=np.float32)
-    _assert_artifacts(out, x, list(cmdline.FEATURE_NAMES), module.TRAINING_SCRIPT)
+    x = np.array(cmdline_features(samples), dtype=np.float32)
+    _assert_artifacts(out, x, list(CMDLINE_FEATURE_NAMES), module.TRAINING_SCRIPT)
 
 
 def test_the_behavior_trainer_writes_the_reference_artifacts(tmp_path: Path) -> None:
@@ -117,4 +118,4 @@ def test_the_behavior_trainer_writes_the_reference_artifacts(tmp_path: Path) -> 
     _run(train_behavior, dataset, out)
 
     x = train_behavior.load_matrix([dataset])
-    _assert_artifacts(out, x, list(t1.FEATURE_NAMES), train_behavior.TRAINING_SCRIPT)
+    _assert_artifacts(out, x, list(T1_FEATURE_NAMES), train_behavior.TRAINING_SCRIPT)

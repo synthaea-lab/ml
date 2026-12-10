@@ -15,7 +15,7 @@ from synthaea_ml.evaluation.mutations.cmdline import (
     TokenSplittingMutator,
 )
 from synthaea_ml.evaluation.mutations.prng import LCG
-from synthaea_ml.features.cmdline import extract_features
+from synthaea_ml.rust_features import cmdline_vector
 
 # Test cases: (original, mutation_class, intensity, seed)
 TEST_CASES = [
@@ -64,10 +64,10 @@ def generate_golden() -> list[dict]:
 
             # Extract features
             cmdline_original = ml_cmdline_from_record(original)
-            features_original = extract_features(cmdline_original)
+            features_original = cmdline_vector(cmdline_original)
 
             cmdline_mutated = ml_cmdline_from_record(mutated)
-            features_mutated = extract_features(cmdline_mutated)
+            features_mutated = cmdline_vector(cmdline_mutated)
 
             golden_cases.append(
                 {

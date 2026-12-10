@@ -3,11 +3,11 @@
     crates/ml/tests/fixtures/t1_scorer.onnx           (a small 17-feature IsolationForest)
     crates/ml/tests/fixtures/t1_scorer_golden.jsonl   ({pid, process_generation, score})
 
-The inference-path counterpart of `gen_t1_golden.py`: that pins the 17-feature *vector*,
-this pins the *score* `ml::BehaviorScorer` (Rust vector from an `EventBus`, then `ort`)
-computes against the one onnxruntime computes from the Python vector of the same
-incarnations. It reuses `t1_events.jsonl` / `t1_golden.jsonl`, so run `gen_t1_golden.py`
-first if those change.
+The inference-path counterpart of the agent's `t1_golden.jsonl`: that pins the 17-feature
+*vector*, this pins the *score* `ml::BehaviorScorer` (Rust vector from an `EventBus`, then
+`Forest`) computes against the one onnxruntime computes from the agent's export of the same
+incarnations (`agent ml-features incarnations`, through `synthaea_ml.rust_features`, so an agent
+binary is needed). It reads `t1_events.jsonl`.
 
 The model is trained on jittered copies of the benign incarnations of that capture. It
 exists to pin Rust == Python inference, not detection quality; a model trained on a real
@@ -32,15 +32,15 @@ from skl2onnx import to_onnx
 from sklearn.ensemble import IsolationForest
 
 from synthaea_ml import siblings
+from synthaea_ml.rust_features import incarnation_records
 
 FIXTURES = Path(__file__).resolve().parents[1]  # tests/fixtures/
 OUT_DIR = siblings.path("agent", "crates", "ml", "tests", "fixtures")
 
-golden = [
-    json.loads(line) for line in (FIXTURES / "t1_golden.jsonl").read_text().splitlines() if line
-]
+golden = incarnation_records(FIXTURES / "t1_events.jsonl", window_s=60.0, require_exec=True)
 rows = {
-    (r["pid"], r["process_generation"]): np.array(r["features"], dtype=np.float32) for r in golden
+    (r["pid"], r.get("process_generation")): np.array(r["features"], dtype=np.float32)
+    for r in golden
 }
 
 # Benign incarnations: no web-server or Office parent, nothing downloaded and dropped.

@@ -12,7 +12,7 @@ import sys
 import pytest
 
 from synthaea_ml.data import common_set
-from synthaea_ml.features.sanity_samples import (
+from synthaea_ml.data.sanity_samples import (
     CORRELATION_SANITY_SAMPLES,
     LINUX_SANITY_SAMPLES,
     WINDOWS_SANITY_SAMPLES,

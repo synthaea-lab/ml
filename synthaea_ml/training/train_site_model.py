@@ -48,12 +48,12 @@ from synthaea_ml.data.baselines import load_cmdlines, unique_in_order
 from synthaea_ml.data.canonical import ml_cmdline_from_record
 from synthaea_ml.data.manifest import DEFAULT_BASELINE_FILENAME
 from synthaea_ml.evaluation.robustness import run_robustness_evaluation
-from synthaea_ml.features.cmdline import extract_features
 from synthaea_ml.hashing import sha256_file
 from synthaea_ml.registry.codec import write_training_record
 from synthaea_ml.registry.dataset_binding import dataset_version_from_manifest
 from synthaea_ml.registry.layout import MODEL_FILENAME
 from synthaea_ml.registry.records import DatasetVersion
+from synthaea_ml.rust_features import cmdline_features
 from synthaea_ml.training.config import CMDLINE_FOREST, FLOOR_TOLERANCE, RANDOM_SEED
 from synthaea_ml.training.floor import CardComparison, Scorer
 from synthaea_ml.training.pipeline import export_onnx
@@ -238,7 +238,7 @@ def train_site_forest(combined: list[str]) -> tuple[IsolationForest, np.ndarray]
             f"Combined corpus has only {len(combined)} samples - need at least {MIN_COMBINED_SAMPLES}"
         )
     logger.info("=== Extracting features ===")
-    X = np.array([extract_features(cmdline) for cmdline in combined], dtype=np.float32)
+    X = np.array(cmdline_features(combined), dtype=np.float32)
     logger.info("Feature matrix: %s", X.shape)
 
     logger.info("=== Training Isolation Forest ===")
