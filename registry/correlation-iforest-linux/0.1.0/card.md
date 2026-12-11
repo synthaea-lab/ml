@@ -16,10 +16,16 @@ has_full_chain, span_s, event_count` (`synthaea_ml.features.correlation`). The m
 how far a window departs from it.
 
 Its output is **never an alert on its own**. The agent maps the score to a bounded
-log-odds term and feeds it to the correlator's Bayesian belief (`update_belief_with_ml`); the
-cap (+3.0 LLR) cannot cross the alert threshold without independent corroboration. A T2 model
-therefore **cannot raise a false positive, and cannot kill or quarantine, by itself** — the
-safest way to put a learned model on the endpoint.
+log-odds term (`score_to_llr`, clamped to `[-0.25, +0.5]` since agent#465) and feeds it to the
+correlator's Bayesian belief (`update_belief_with_ml`). The alert threshold is +2.0, so the
+model cannot cross it alone and cannot kill or quarantine by itself.
+
+It **can still tip a process over the threshold** when the hand-calibrated evidence is already
+within 0.5 of it. Before the cap (then +3.0) it did so on `dnf`, `pip`, `npm` and a Chromium
+helper (about +1.3 from the hand-made terms plus +1.06 to +1.16 from the model). The cap keeps
+those at about 1.8, a margin and not a guarantee: the closest processes measured offline reach
+1.7. The model has no measured separation between benign and malicious processes (24 benign and
+0 malicious processes flagged out of 1 200 scored), so it adds no detection today.
 
 ## Training data
 
@@ -63,8 +69,9 @@ captures of `beacon` and `dropper-chain` taken on 2026-12-07 (rig `debian12`, ag
 `3682da7b`), no process of either scenario scored below the threshold (-0.0170) and none was
 out of range: the `curl` of the full dropper chain scored +0.020, the beaconing `nc` clients
 about +0.12. The detections of these scenarios come from the rules and the correlator. This is
-tolerable for T2 because the scorer cannot raise an alert or act on its own. A card is tracked
-in #78.
+tolerable for T2 because the scorer cannot raise an alert or act on its own, which is a
+statement about the +2.0 threshold, not about a belief the hand-made terms already brought
+close to it (see above). A card is tracked in #78.
 
 ## Known limitations
 
