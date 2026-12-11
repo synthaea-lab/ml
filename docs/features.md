@@ -17,7 +17,7 @@ constants, for the code that needs them at import time without an agent;
 | Vector | Width | Scores | Used by | `rust_features` |
 | --- | ---: | --- | --- | --- |
 | command line | 9 | One command line | T0, T1, site models | `cmdline_features`, `cmdline_vector` |
-| correlation | 8 | One pid's event window | T2, T1 | `correlation_vectors`, `incarnation_records` |
+| correlation | 8 | One pid's event window | T2, T1 | `correlation_vectors`, `correlation_snapshots`, `incarnation_records` |
 | T1 | 17 | One process incarnation | T1 | `incarnation_records`, `t1_vector(s)` |
 | lineage | 6 | The parent of an exec | Lineage-gain measurement only | `lineage_features`, `lineage_vector` |
 | rarity | 2 | The executed image against the fleet's common set | `train_site_rarity` | `rarity_features` |

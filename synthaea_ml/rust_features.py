@@ -30,7 +30,7 @@ import tempfile
 import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, TextIO, cast
+from typing import Any, TextIO, TypedDict, cast
 
 from synthaea_ml.data.canonical import ml_cmdline_from_record
 from synthaea_ml.data.records import CorrelationVector
@@ -248,6 +248,16 @@ def t1_vectors(records: Sequence[Mapping[str, Any]]) -> list[list[float]]:
     return [[*c, *_context(r)] for c, r in zip(cmd, records, strict=True)]
 
 
+class SnapshotVector(TypedDict):
+    """One row of `correlation_snapshots`: one process incarnation's vector at one instant."""
+
+    pid: int
+    generation: int | None
+    ts_ns: int
+    features: list[float]
+    feature_names: list[str]
+
+
 def correlation_vectors(
     events: Path, window_s: float = 60.0, min_events: int = 1
 ) -> list[CorrelationVector]:
@@ -258,6 +268,29 @@ def correlation_vectors(
         + ["--min-events", str(min_events)]
     )
     return cast("list[CorrelationVector]", _lines(out))
+
+
+def correlation_snapshots(
+    events: Path,
+    window_s: float = 60.0,
+    min_events: int = 1,
+    connect_instants: int = 40,
+    regular_instants: int = 25,
+) -> list[SnapshotVector]:
+    """The correlation vector of every process incarnation `(pid, generation)` at several
+    instants of its life, grouped by incarnation and ascending in time.
+
+    The instants are the first `connect_instants` connections, `regular_instants` evenly spaced
+    events and the last event, so a process is seen the way the agent scores it while it runs, not
+    only once at its end (a score that tips mid-process is invisible to `correlation_vectors`).
+    The vector at an instant covers the incarnation's events of the `window_s` ending there."""
+    out = _run(
+        ["snapshots", "--events", str(events), "--window", repr(window_s)]
+        + ["--min-events", str(min_events)]
+        + ["--connect-instants", str(connect_instants)]
+        + ["--regular-instants", str(regular_instants)]
+    )
+    return cast("list[SnapshotVector]", _lines(out))
 
 
 def incarnation_records(
