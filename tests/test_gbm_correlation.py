@@ -46,10 +46,19 @@ def test_site_threshold_flags_the_budgeted_share_of_benign(tmp_path) -> None:
     blob = (tmp_path / "model.onnx").read_bytes()
     benign = X[y == 0]
     # 10 FP per endpoint-day over 1000 events a day: 1 % of the site's benign samples.
-    cal = g.site_calibration(blob, benign, fp_budget=10.0, benign_rate_per_day=1000.0)
+    cal = g.site_calibration(
+        blob, benign, fp_budget=10.0, benign_rate_per_day=1000.0, conservative=False
+    )
     flagged = np.mean(g.site_scores(blob, benign) < cal.threshold)
     assert abs(flagged - 0.01) <= 1.5 / len(benign)
     assert cal.calibration_set_size == len(benign)
+
+    # Conservative default strictly tightens the threshold so out-of-sample FPR stays <= budget.
+    cal_safe = g.site_calibration(
+        blob, benign, fp_budget=10.0, benign_rate_per_day=1000.0, conservative=True
+    )
+    assert cal_safe.threshold <= cal.threshold
+    assert np.mean(g.site_scores(blob, benign) < cal_safe.threshold) <= 0.01
 
 
 def test_v2_export_and_metadata_verify_cleanly(tmp_path) -> None:

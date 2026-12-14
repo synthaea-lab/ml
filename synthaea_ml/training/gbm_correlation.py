@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import pickle
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,10 +43,12 @@ MIN_EVENT_COUNT = 3.0
 K_SCALE = 0.02          # matches the isolation forest's decision scale (about +/-0.2 around the boundary)
 TARGET_FPR = 0.01       # benign processes flagged out of fold
 N_FOLDS = 5
-LEARNING_RATE = 0.06
+LEARNING_RATE = 0.05
 N_ESTIMATORS = 150
 MAX_DEPTH = 4
-MIN_SAMPLES_LEAF = 10
+MIN_SAMPLES_LEAF = 25
+MAX_FEATURES = "sqrt"
+POS_WEIGHT_SCALE = 0.10  # dampens 1:1 class up-weighting to tighten the upper benign score tail
 SUBSAMPLE = 0.8
 
 
@@ -88,15 +91,23 @@ def fold_of(groups: list[str], salt: int = 0, k: int = N_FOLDS) -> np.ndarray:
     )
 
 
-def fit(X: np.ndarray, y: np.ndarray, seed: int = 0) -> GradientBoostingClassifier:
-    """Balanced log-loss boosting with leaf and subsampling regularization."""
-    w = np.where(y == 1, (y == 0).sum() / max((y == 1).sum(), 1), 1.0)
+def fit(
+    X: np.ndarray,
+    y: np.ndarray,
+    seed: int = 0,
+    *,
+    pos_weight_scale: float = POS_WEIGHT_SCALE,
+) -> GradientBoostingClassifier:
+    """Precision-oriented log-loss boosting with leaf, feature, and subsampling regularization."""
+    base_ratio = (y == 0).sum() / max((y == 1).sum(), 1)
+    w = np.where(y == 1, max(1.0, base_ratio * pos_weight_scale), 1.0)
     min_leaf = min(MIN_SAMPLES_LEAF, max(1, int((y == 1).sum()) // 5))
     model = GradientBoostingClassifier(
         n_estimators=N_ESTIMATORS,
         learning_rate=LEARNING_RATE,
         max_depth=MAX_DEPTH,
         min_samples_leaf=min_leaf,
+        max_features=MAX_FEATURES,
         subsample=SUBSAMPLE,
         random_state=seed,
     )
@@ -193,22 +204,48 @@ def site_scores(onnx_bytes: bytes, X_benign: np.ndarray) -> np.ndarray:
     return sess.run(["scores"], {"X": np.asarray(X_benign, dtype=np.float32)})[0].ravel().astype(np.float64)
 
 
+def conservative_fp_budget(
+    fp_budget: float,
+    benign_rate_per_day: float,
+    n_samples: int,
+    *,
+    z: float = 1.96,
+) -> float:
+    """Lowers `fp_budget` by a finite-sample safety margin so block-correlated site captures
+    do not overshoot their target FPR out of sample."""
+    if n_samples <= 0 or benign_rate_per_day <= 0:
+        return fp_budget
+    alpha = min(max(fp_budget / benign_rate_per_day, 1e-6), 0.5)
+    # Effective independent sample size accounts for temporal correlation within captures.
+    n_eff = max(50.0, n_samples / 8.0)
+    margin = z * math.sqrt(alpha * (1.0 - alpha) / n_eff)
+    alpha_safe = max(alpha * 0.25, alpha - margin)
+    return alpha_safe * benign_rate_per_day
+
+
 def site_calibration(
     onnx_bytes: bytes,
     X_benign: np.ndarray,
     *,
     fp_budget: float = 5.0,
     benign_rate_per_day: float = 1000.0,
+    conservative: bool = True,
 ) -> ConformalCalibration:
     """The site's threshold: the same budget rule as the isolation forest (`calibrate_threshold`).
 
     `fp_budget` 5 per endpoint per day over 1000 benign events a day is 0.5 % of the site's benign
-    samples flagged. The threshold is written as the metadata `threshold` of the site's copy of the
-    model; the ONNX graph itself is not changed, so one model serves every site.
+    samples flagged. When `conservative=True` (default), applies a finite-sample safety margin so
+    out-of-sample FPR stays at or below the target budget. The threshold is written as the metadata
+    `threshold` of the site's copy of the model; the ONNX graph itself is not changed, so one model
+    serves every site.
     """
-    return calibrate_threshold_from_scores(
-        site_scores(onnx_bytes, X_benign), fp_budget, benign_rate_per_day
+    scores = site_scores(onnx_bytes, X_benign)
+    effective_budget = (
+        conservative_fp_budget(fp_budget, benign_rate_per_day, len(scores))
+        if conservative
+        else fp_budget
     )
+    return calibrate_threshold_from_scores(scores, effective_budget, benign_rate_per_day)
 
 
 if __name__ == "__main__":
