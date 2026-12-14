@@ -254,7 +254,8 @@ def site_calibration(
     return calibrate_threshold_from_scores(scores, effective_budget, benign_rate_per_day)
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point for training and exporting the supervised correlation GBM."""
     import argparse
 
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
@@ -264,7 +265,7 @@ if __name__ == "__main__":
         type=Path,
         help="registry directory to write, e.g. registry/correlation-gbm-linux/0.1.0",
     )
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     ds = load_dataset(args.rows)
     print("rows", len(ds.y), "attack", int(ds.y.sum()), "benign", int((ds.y == 0).sum()))  # noqa: T201
     oof = out_of_fold_benign_logits(ds)
@@ -273,3 +274,8 @@ if __name__ == "__main__":
     final = fit(ds.X, ds.y)
     info = export(final, m, args.out)
     print(json.dumps(info, indent=1))  # noqa: T201
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
