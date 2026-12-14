@@ -59,7 +59,11 @@ from synthaea_ml.data.sanity_samples import (
     LINUX_SANITY_SAMPLES,
     WINDOWS_SANITY_SAMPLES,
 )
-from synthaea_ml.feature_names import CMDLINE_FEATURE_NAMES, CORRELATION_FEATURE_NAMES
+from synthaea_ml.feature_names import (
+    CMDLINE_FEATURE_NAMES,
+    CORRELATION_FEATURE_NAMES,
+    CORRELATION_V2_FEATURE_NAMES,
+)
 from synthaea_ml.registry.codec import load_training_record
 from synthaea_ml.registry.layout import MODEL_RECORD_FILENAME
 from synthaea_ml.registry.provenance import verify_training_record
@@ -80,6 +84,7 @@ _PLATFORM_SAMPLES: dict[str, dict[str, str]] = {
 # the T2 correlation scorer takes behavioral vectors (platform-independent).
 CMDLINE_ARITY = len(CMDLINE_FEATURE_NAMES)
 CORRELATION_ARITY = len(CORRELATION_FEATURE_NAMES)
+CORRELATION_V2_ARITY = len(CORRELATION_V2_FEATURE_NAMES)
 
 
 class VerificationError(Exception):
@@ -166,13 +171,20 @@ def sanity_matrix_for(model_dir: Path, input_arity: int) -> tuple[dict[str, str]
         samples = {label: repr(vector) for label, vector in CORRELATION_SANITY_SAMPLES.items()}
         feats = np.array(list(CORRELATION_SANITY_SAMPLES.values()), dtype=np.float32)
         return samples, feats
+    if input_arity == CORRELATION_V2_ARITY:
+        pad = [0.0] * (CORRELATION_V2_ARITY - CORRELATION_ARITY)
+        padded = {label: [*vector, *pad] for label, vector in CORRELATION_SANITY_SAMPLES.items()}
+        samples = {label: repr(vector[:CORRELATION_ARITY]) for label, vector in padded.items()}
+        feats = np.array(list(padded.values()), dtype=np.float32)
+        return samples, feats
     if input_arity == CMDLINE_ARITY:
         samples = sanity_samples_for(model_dir)
         feats = np.array(cmdline_features(list(samples.values())), dtype=np.float32)
         return samples, feats
     raise VerificationError(
         f"{model_dir}: no sanity samples for a {input_arity}-feature model "
-        f"(known: {CMDLINE_ARITY} cmdline, {CORRELATION_ARITY} correlation)"
+        f"(known: {CMDLINE_ARITY} cmdline, {CORRELATION_ARITY} correlation, "
+        f"{CORRELATION_V2_ARITY} correlation_v2)"
     )
 
 

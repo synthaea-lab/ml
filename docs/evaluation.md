@@ -162,3 +162,44 @@ synthaea-ml-t1-lineage-gain \
 Report a gain with the vector counts next to it, and separately for scenarios whose parent is odd
 by name, odd by path, and ordinary: a lineage gain can only show where the parent is unusual. The
 report is not written into a model record.
+
+## T2 separation
+
+[`t2_separation`](../synthaea_ml/evaluation/t2_separation.py) answers the question that decides
+whether the correlation model (T2) is worth keeping: **at a fixed share of flagged benign
+processes, how many attack processes does it flag?** The AUC alone does not say it. A model is
+usable when it catches many attacks while flagging almost no benign process, because a flagged
+benign process is what pushed `dnf`, `pip` and `npm` towards an alert before the ML term was
+capped.
+
+- **Per instant.** The agent scores a process while it runs and keeps the strongest ML term it
+  sees, so a process counts as flagged when *any* of its snapshots scores below the threshold, and
+  its score is its lowest. The snapshots are the agent's (`agent ml-features snapshots`, see
+  [features.md](features.md#correlation)). A measure on each process's last vector misses a process
+  that looked odd mid-run.
+- **As the agent scores.** A snapshot outside `feature_bounds` or with fewer than 3 events is not
+  scored; its process stays in the denominator.
+- **Attack processes.** With the alert log of a replay of the capture, only the processes the
+  rules named are *attack* processes; the other members of a scenario's tree (`cat`, `grep`, the
+  shell) are *tree* and reported apart, as they look benign.
+- **Folds.** Each scenario goes to a fold by a hash of its name, so all its runs share one. The
+  tool fits nothing: with a fixed model the folds only show the spread. A later training holds one
+  out, because scoring a model on the scenarios it was fitted to measures the simulation.
+
+```bash
+synthaea-ml-t2-separation --model-dir registry/correlation-iforest-linux/0.1.0 \
+    --benign debian13=benign/events.jsonl rocky=rocky-benign/events.jsonl \
+    --malicious debian13=mal/events.jsonl:mal/run1.json,mal/run2.json:mal/alerts.ndjson \
+    --folds 5 --output t2_separation.json
+```
+
+**Reference, model 0.1.0** (2026-12-11; benign: Debian 12, Debian 13 and Rocky 9.7 captures,
+38,675 processes; malicious: Debian 13 and Rocky 9.7 scenario captures, 254 attack processes and
+2,952 tree processes). At the shipped threshold (-0.017) 0.4 % of the benign processes and none of
+the attack processes are flagged. At 1 % of benign flagged the model flags 5.5 % of the attack
+processes (1.1 % of the tree), by fold 7.7, 6.1, 0.0, 8.3 and 0.0 %; at 5 %, 21.7 %; at 0.1 %,
+none. AUC 0.705 (tree 0.628). Measured on the last vector of each process the figures were the
+same within a point (AUC 0.706, 6.0 % at 1 %), so the per-instant measure changes nothing for
+this model on these captures: any later model is compared with this table, not with a guess.
+The attack processes are few, of a lab's simulations and close to benign behaviour: read the
+recall as an order of magnitude, not as a rate in production.

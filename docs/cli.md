@@ -21,6 +21,7 @@ that `verify_onnx` scans, resolve from there.
 | [`synthaea-ml-robustness`](#synthaea-ml-robustness) | `evaluation.robustness_cli` | Gate and report on robustness cards |
 | [`synthaea-ml-t1-lineage-gain`](#synthaea-ml-t1-lineage-gain) | `evaluation.t1_lineage_gain` | Measure what lineage features add to T1 |
 | [`synthaea-ml-t2-score-bins`](#synthaea-ml-t2-score-bins) | `evaluation.t2_score_bins` | Per-bin benign and malicious counts of the T2 score |
+| [`synthaea-ml-t2-separation`](#synthaea-ml-t2-separation) | `evaluation.t2_separation` | Attack processes flagged at a fixed rate of flagged benign ones |
 | [`synthaea-ml-label-cases`](#synthaea-ml-label-cases) | `cases.label` | Label replayed cases by the scenario that produced them (T2) |
 | [`synthaea-ml-verify-onnx`](#synthaea-ml-verify-onnx) | `export.verify_onnx` | Runtime and provenance check of registry models |
 
@@ -194,6 +195,26 @@ gives (`(-score * 20).clamp(-1.0, 3.0)`) and the empirical log-likelihood ratio.
 ratio is left out until there are `--min-malicious` malicious vectors (default 30): no evidence,
 no ratio. `--output` also writes the report as JSON. It does not change the gain
 ([agent#465](https://github.com/synthaea-lab/agent/issues/465)).
+
+### `synthaea-ml-t2-separation`
+
+```text
+synthaea-ml-t2-separation --model-dir DIR --benign TAG=EVENTS [TAG=EVENTS ...]
+    --malicious TAG=EVENTS:RUN[,RUN...][:ALERTS] [...] [--folds N] [--window S] [--output PATH]
+```
+
+Answers the question the T2 has to earn its place with: at a fixed share of flagged benign
+processes, how many attack processes does the shipped model flag? Every process of the captures
+is scored at several instants of its life (`agent ml-features snapshots`; needs the agent binary,
+`$SYNTHAEA_AGENT`), as the agent scores it, and judged on its **lowest** score. A snapshot out of
+`feature_bounds` or with fewer than 3 events is not scored, as in the agent, and still counts in
+the denominator. `RUN` files are the scenario runner's outputs (where each scenario starts and
+ends); `ALERTS` is the alert log of a replay of the capture, whose `pid=N` names the *attack*
+processes, the rest of a scenario's tree being reported apart as helpers. Prints the share flagged
+at the shipped threshold, the AUC and the recall at 0.1 %, 1 % and 5 % of benign flagged
+(a rate is a ceiling: the share really flagged is printed too, as ties can leave it lower).
+`--folds` assigns each scenario to a fold by a hash of its name and prints the recall by fold;
+it fits nothing. `--output` writes the rows (one per process) and the report as JSON.
 
 ### `synthaea-ml-label-cases`
 
