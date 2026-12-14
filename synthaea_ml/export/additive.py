@@ -18,11 +18,12 @@ Split rule: `x[feature] <= threshold` goes to the true child (`BRANCH_LEQ`), as 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
-from onnx import TensorProto, helper, checker
+from onnx import TensorProto, checker, helper
 
 # The ONNX ai.onnx.ml opset the agent's parser reads (`TreeEnsembleRegressor` at version 3).
 ML_OPSET = 3
@@ -45,7 +46,7 @@ class TreeSpec:
     weight: np.ndarray
 
 
-def tree_spec_from_sklearn(tree, weight_of_value) -> TreeSpec:
+def tree_spec_from_sklearn(tree: Any, weight_of_value: Callable[[Any], float]) -> TreeSpec:
     """Builds a `TreeSpec` from a fitted scikit-learn `tree_`.
 
     `weight_of_value` maps a leaf's raw `tree_.value` (shape `(n_nodes, n_outputs, ...)`, one
@@ -141,7 +142,7 @@ def additive_onnx(trees: Sequence[TreeSpec], offset: float, n_features: int) -> 
     )
     model.ir_version = IR_VERSION
     checker.check_model(model)
-    return model.SerializeToString()
+    return bytes(model.SerializeToString())
 
 
 def reference_scores(trees: Sequence[TreeSpec], offset: float, X: np.ndarray) -> np.ndarray:

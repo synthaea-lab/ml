@@ -144,7 +144,7 @@ def export(
     m: float,
     out_dir: Path,
     n_features: int | None = None,
-) -> dict:
+) -> dict[str, int | float]:
     """Writes `model.onnx` for the agent. Returns the numbers the metadata and the record carry."""
     width = int(n_features if n_features is not None else model.n_features_in_)
     lr = model.learning_rate
@@ -204,11 +204,10 @@ def site_scores(onnx_bytes: bytes, X_benign: np.ndarray) -> np.ndarray:
     import onnxruntime as ort
 
     sess = ort.InferenceSession(onnx_bytes, providers=["CPUExecutionProvider"])
-    return (
-        sess.run(["scores"], {"X": np.asarray(X_benign, dtype=np.float32)})[0]
-        .ravel()
-        .astype(np.float64)
-    )
+    return np.asarray(
+        sess.run(["scores"], {"X": np.asarray(X_benign, dtype=np.float32)})[0],
+        dtype=np.float64,
+    ).ravel()
 
 
 def conservative_fp_budget(
