@@ -40,8 +40,8 @@ from synthaea_ml.registry.records import ConformalCalibration
 
 EVENT_COUNT_IDX = 7
 MIN_EVENT_COUNT = 3.0
-K_SCALE = 0.02          # matches the isolation forest's decision scale (about +/-0.2 around the boundary)
-TARGET_FPR = 0.01       # benign processes flagged out of fold
+K_SCALE = 0.02  # matches the isolation forest's decision scale (about +/-0.2 around the boundary)
+TARGET_FPR = 0.01  # benign processes flagged out of fold
 N_FOLDS = 5
 LEARNING_RATE = 0.05
 N_ESTIMATORS = 150
@@ -56,9 +56,9 @@ SUBSAMPLE = 0.8
 class Dataset:
     """Labelled correlation feature matrix and fold-grouping metadata."""
 
-    X: np.ndarray        # (n, d) float64, the agent's correlation features
-    y: np.ndarray        # 1 = attack, 0 = benign; tree processes are excluded
-    groups: list[str]    # scenario name for attacks, source+2-minute block for benign
+    X: np.ndarray  # (n, d) float64, the agent's correlation features
+    y: np.ndarray  # 1 = attack, 0 = benign; tree processes are excluded
+    groups: list[str]  # scenario name for attacks, source+2-minute block for benign
     sources: list[str]
 
 
@@ -87,7 +87,10 @@ def load_dataset(pickle_path: Path) -> Dataset:
 def fold_of(groups: list[str], salt: int = 0, k: int = N_FOLDS) -> np.ndarray:
     """A scenario, or a benign 2-minute block, always lands in the same fold (no leakage across runs)."""
     return np.asarray(
-        [int.from_bytes(hashlib.sha256(f"{salt}:{g}".encode()).digest()[:8], "big") % k for g in groups]
+        [
+            int.from_bytes(hashlib.sha256(f"{salt}:{g}".encode()).digest()[:8], "big") % k
+            for g in groups
+        ]
     )
 
 
@@ -201,7 +204,11 @@ def site_scores(onnx_bytes: bytes, X_benign: np.ndarray) -> np.ndarray:
     import onnxruntime as ort
 
     sess = ort.InferenceSession(onnx_bytes, providers=["CPUExecutionProvider"])
-    return sess.run(["scores"], {"X": np.asarray(X_benign, dtype=np.float32)})[0].ravel().astype(np.float64)
+    return (
+        sess.run(["scores"], {"X": np.asarray(X_benign, dtype=np.float32)})[0]
+        .ravel()
+        .astype(np.float64)
+    )
 
 
 def conservative_fp_budget(
@@ -253,7 +260,11 @@ if __name__ == "__main__":
 
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("rows", type=Path, help="pickle written by captures/tools/step2/extract.py")
-    ap.add_argument("out", type=Path, help="registry directory to write, e.g. registry/correlation-gbm-linux/0.1.0")
+    ap.add_argument(
+        "out",
+        type=Path,
+        help="registry directory to write, e.g. registry/correlation-gbm-linux/0.1.0",
+    )
     args = ap.parse_args()
     ds = load_dataset(args.rows)
     print("rows", len(ds.y), "attack", int(ds.y.sum()), "benign", int((ds.y == 0).sum()))  # noqa: T201

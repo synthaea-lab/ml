@@ -133,7 +133,10 @@ def additive_onnx(trees: Sequence[TreeSpec], offset: float, n_features: int) -> 
     )
     model = helper.make_model(
         graph,
-        opset_imports=[helper.make_opsetid("", MAIN_OPSET), helper.make_opsetid("ai.onnx.ml", ML_OPSET)],
+        opset_imports=[
+            helper.make_opsetid("", MAIN_OPSET),
+            helper.make_opsetid("ai.onnx.ml", ML_OPSET),
+        ],
         producer_name="synthaea_ml",
     )
     model.ir_version = IR_VERSION
@@ -151,7 +154,9 @@ def reference_scores(trees: Sequence[TreeSpec], offset: float, X: np.ndarray) ->
             inner = tree.left[idx] != -1
             if not inner.any():
                 break
-            go_left = X[np.arange(len(X)), tree.feature[idx]] <= tree.threshold[idx].astype(np.float32)
+            go_left = X[np.arange(len(X)), tree.feature[idx]] <= tree.threshold[idx].astype(
+                np.float32
+            )
             nxt = np.where(go_left, tree.left[idx], tree.right[idx])
             idx = np.where(inner, nxt, idx)
         out += tree.weight[idx]
