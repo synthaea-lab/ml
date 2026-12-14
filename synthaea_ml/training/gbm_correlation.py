@@ -1,0 +1,228 @@
+"""Trains the supervised correlation model (T2, step 2): gradient boosting on the agent's 8 counters.
+
+Why this model: the isolation forest flags 0 % of attack processes at 1 % of benign processes flagged
+when the test system differs from the training system (`captures/tools/step2`). The same 8 counters
+fed to a supervised model reach 24.5 % (Debian 13 -> Rocky 9) and 10.9 % (Rocky 9 -> Debian 13)
+(`issues/t2-etape-2-premiere-tranche-2026-12-14.md`).
+
+Score written to the model (decision-style, as `IsolationForest.decision_function`):
+
+    score(x) = -K * (logit(x) - M_STAR)
+
+so `score < 0` is anomalous, `logit(x) > M_STAR`, and `M_STAR` is the log-odds that flags 1 % of the
+benign processes out of fold. `K` keeps the scale of the isolation forest's scores (the belief's
+`score_to_llr` slope and cap are unchanged). The exported threshold is therefore 0.
+
+Input: the feature table written by the step-2 extraction (`captures/tools/step2/extract.py`, a pickle
+of rows with the 8 counters in `base` and the labels). This is a prototype trainer for the first
+slice, not a release pipeline: the registry record it writes says so.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pickle
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from sklearn.ensemble import GradientBoostingClassifier
+
+from synthaea_ml.calibration.calibrate_conformal import (
+    calibrate_threshold_from_scores,
+    compute_feature_bounds,
+)
+from synthaea_ml.export import additive
+from synthaea_ml.feature_names import CORRELATION_FEATURE_NAMES, CORRELATION_V2_FEATURE_NAMES
+from synthaea_ml.registry.records import ConformalCalibration
+
+EVENT_COUNT_IDX = 7
+MIN_EVENT_COUNT = 3.0
+K_SCALE = 0.02          # matches the isolation forest's decision scale (about +/-0.2 around the boundary)
+TARGET_FPR = 0.01       # benign processes flagged out of fold
+N_FOLDS = 5
+LEARNING_RATE = 0.06
+N_ESTIMATORS = 150
+MAX_DEPTH = 4
+MIN_SAMPLES_LEAF = 10
+SUBSAMPLE = 0.8
+
+
+@dataclass(frozen=True)
+class Dataset:
+    """Labelled correlation feature matrix and fold-grouping metadata."""
+
+    X: np.ndarray        # (n, d) float64, the agent's correlation features
+    y: np.ndarray        # 1 = attack, 0 = benign; tree processes are excluded
+    groups: list[str]    # scenario name for attacks, source+2-minute block for benign
+    sources: list[str]
+
+
+def load_dataset(pickle_path: Path) -> Dataset:
+    """Rows with a scored-window vector and at least MIN_EVENT_COUNT events, labelled benign or attack."""
+    with pickle_path.open("rb") as fh:
+        rows = pickle.load(fh)  # noqa: S301 — local prototype extraction pickle
+    X, y, groups, sources = [], [], [], []
+    for r in rows:
+        if r["base"] is None or r["label"] not in ("benign", "bg", "attack"):
+            continue
+        vec = np.asarray(r["base"], dtype=np.float64)
+        if vec[EVENT_COUNT_IDX] < MIN_EVENT_COUNT:
+            continue
+        X.append(vec)
+        is_attack = r["label"] == "attack"
+        y.append(int(is_attack))
+        if is_attack:
+            groups.append(f"scn:{r['scenario']}")
+        else:
+            groups.append(f"{r['source']}:{r['first_ts'] // (120 * 10**9)}")
+        sources.append(r["source"])
+    return Dataset(np.vstack(X), np.asarray(y), groups, sources)
+
+
+def fold_of(groups: list[str], salt: int = 0, k: int = N_FOLDS) -> np.ndarray:
+    """A scenario, or a benign 2-minute block, always lands in the same fold (no leakage across runs)."""
+    return np.asarray(
+        [int.from_bytes(hashlib.sha256(f"{salt}:{g}".encode()).digest()[:8], "big") % k for g in groups]
+    )
+
+
+def fit(X: np.ndarray, y: np.ndarray, seed: int = 0) -> GradientBoostingClassifier:
+    """Balanced log-loss boosting with leaf and subsampling regularization."""
+    w = np.where(y == 1, (y == 0).sum() / max((y == 1).sum(), 1), 1.0)
+    min_leaf = min(MIN_SAMPLES_LEAF, max(1, int((y == 1).sum()) // 5))
+    model = GradientBoostingClassifier(
+        n_estimators=N_ESTIMATORS,
+        learning_rate=LEARNING_RATE,
+        max_depth=MAX_DEPTH,
+        min_samples_leaf=min_leaf,
+        subsample=SUBSAMPLE,
+        random_state=seed,
+    )
+    return model.fit(X, y, sample_weight=w)
+
+
+def logits(model: GradientBoostingClassifier, X: np.ndarray) -> np.ndarray:
+    """The raw log-odds of the attack class (the model's own `decision_function`)."""
+    return np.asarray(model.decision_function(X), dtype=np.float64)
+
+
+def out_of_fold_benign_logits(ds: Dataset) -> np.ndarray:
+    """Benign log-odds from models that never saw that benign block: the honest calibration sample."""
+    folds = fold_of(ds.groups)
+    out = []
+    for k in range(N_FOLDS):
+        tr, te = folds != k, folds == k
+        model = fit(ds.X[tr], ds.y[tr])
+        benign_te = te & (ds.y == 0)
+        out.append(logits(model, ds.X[benign_te]))
+    return np.concatenate(out)
+
+
+def m_star(oof_benign_logits: np.ndarray) -> float:
+    """The log-odds above which 1 % of out-of-fold benign processes are flagged."""
+    return float(np.quantile(oof_benign_logits, 1.0 - TARGET_FPR))
+
+
+def export(
+    model: GradientBoostingClassifier,
+    m: float,
+    out_dir: Path,
+    n_features: int | None = None,
+) -> dict:
+    """Writes `model.onnx` for the agent. Returns the numbers the metadata and the record carry."""
+    width = int(n_features if n_features is not None else model.n_features_in_)
+    lr = model.learning_rate
+    trees = [
+        additive.tree_spec_from_sklearn(est[0].tree_, lambda v: -K_SCALE * lr * float(v))
+        for est in model.estimators_
+    ]
+    # Starting log-odds of the boost: raw score minus the scaled trees' sum, read at any input.
+    probe = np.zeros((1, width))
+    tree_sum = sum(lr * float(est[0].predict(probe)[0]) for est in model.estimators_)
+    f0 = float(logits(model, probe)[0]) - tree_sum
+    offset = -K_SCALE * (f0 - m)
+    blob = additive.additive_onnx(trees, offset, width)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "model.onnx").write_bytes(blob)
+    return {"n_trees": len(trees), "n_features": width, "offset": offset, "f0": f0, "m_star": m}
+
+
+def write_metadata(  # noqa: PLR0913
+    out_dir: Path,
+    X_benign: np.ndarray,
+    *,
+    threshold: float = 0.0,
+    bounds_policy: str = "clamp",
+    llr_gain: float = 20.0,
+    llr_max: float = 0.5,
+    llr_min: float = -0.25,
+) -> Path:
+    """Writes `model_metadata.json` for a correlation GBM (v1 8-feature or v2 31-feature)."""
+    width = X_benign.shape[1]
+    if width == len(CORRELATION_FEATURE_NAMES):
+        names = CORRELATION_FEATURE_NAMES
+    elif width == len(CORRELATION_V2_FEATURE_NAMES):
+        names = CORRELATION_V2_FEATURE_NAMES
+    else:
+        raise ValueError(f"unsupported correlation feature width: {width}")
+    bounds = compute_feature_bounds(X_benign, names)
+    meta = {
+        "threshold": float(threshold),
+        "bounds_policy": bounds_policy,
+        "llr_gain": float(llr_gain),
+        "llr_max": float(llr_max),
+        "llr_min": float(llr_min),
+        "feature_bounds": {
+            "feature_names": bounds.feature_names,
+            "min_values": bounds.min_values,
+            "max_values": bounds.max_values,
+        },
+    }
+    path = out_dir / "model_metadata.json"
+    path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def site_scores(onnx_bytes: bytes, X_benign: np.ndarray) -> np.ndarray:
+    """The scores the agent computes for a site's benign windows, from the exported model itself."""
+    import onnxruntime as ort
+
+    sess = ort.InferenceSession(onnx_bytes, providers=["CPUExecutionProvider"])
+    return sess.run(["scores"], {"X": np.asarray(X_benign, dtype=np.float32)})[0].ravel().astype(np.float64)
+
+
+def site_calibration(
+    onnx_bytes: bytes,
+    X_benign: np.ndarray,
+    *,
+    fp_budget: float = 5.0,
+    benign_rate_per_day: float = 1000.0,
+) -> ConformalCalibration:
+    """The site's threshold: the same budget rule as the isolation forest (`calibrate_threshold`).
+
+    `fp_budget` 5 per endpoint per day over 1000 benign events a day is 0.5 % of the site's benign
+    samples flagged. The threshold is written as the metadata `threshold` of the site's copy of the
+    model; the ONNX graph itself is not changed, so one model serves every site.
+    """
+    return calibrate_threshold_from_scores(
+        site_scores(onnx_bytes, X_benign), fp_budget, benign_rate_per_day
+    )
+
+
+if __name__ == "__main__":
+    import argparse
+
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    ap.add_argument("rows", type=Path, help="pickle written by captures/tools/step2/extract.py")
+    ap.add_argument("out", type=Path, help="registry directory to write, e.g. registry/correlation-gbm-linux/0.1.0")
+    args = ap.parse_args()
+    ds = load_dataset(args.rows)
+    print("rows", len(ds.y), "attack", int(ds.y.sum()), "benign", int((ds.y == 0).sum()))  # noqa: T201
+    oof = out_of_fold_benign_logits(ds)
+    m = m_star(oof)
+    print("M_STAR (1% benign out of fold)", m)  # noqa: T201
+    final = fit(ds.X, ds.y)
+    info = export(final, m, args.out)
+    print(json.dumps(info, indent=1))  # noqa: T201

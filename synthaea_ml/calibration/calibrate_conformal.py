@@ -24,6 +24,7 @@ __all__ = [
     "ConformalCalibration",
     "FeatureBounds",
     "calibrate_threshold",
+    "calibrate_threshold_from_scores",
     "compute_feature_bounds",
 ]
 
@@ -61,12 +62,31 @@ def calibrate_threshold(
         >>> cal = calibrate_threshold(clf, X_cal, fp_budget=5.0, benign_rate_per_day=1000.0)
         >>> # Now use cal.threshold as the decision boundary: anomaly if score < threshold
     """
+    return calibrate_threshold_from_scores(
+        model.decision_function(X_cal),
+        fp_budget,
+        benign_rate_per_day,
+        calibrated_at=calibrated_at,
+    )
+
+
+def calibrate_threshold_from_scores(
+    scores: np.ndarray,
+    fp_budget: float,
+    benign_rate_per_day: float,
+    *,
+    calibrated_at: datetime | None = None,
+) -> ConformalCalibration:
+    """The same conformal threshold, from scores already computed by the model.
+
+    `scores` are decision-style (lower is anomalous), one per calibration sample. Used for models
+    that are not an isolation forest (e.g., the additive gradient-boosting correlation model), so
+    that a site's threshold follows the same budget rule as every other model.
+    """
     if calibrated_at is None:
         calibrated_at = datetime.now(UTC)
     elif calibrated_at.tzinfo is None:
         raise ValueError("calibrated_at must be timezone-aware")
-
-    scores = model.decision_function(X_cal)
 
     # Target FP rate: if benign_rate = 1000 events/day and fp_budget = 5,
     # we want to accept at most 5/1000 = 0.5% FP rate
@@ -84,7 +104,7 @@ def calibrate_threshold(
     return ConformalCalibration(
         fp_budget_per_endpoint_day=fp_budget,
         threshold=threshold,
-        calibration_set_size=len(X_cal),
+        calibration_set_size=len(scores),
         benign_baseline_rate=benign_rate_per_day,
         calibrated_at=calibrated_at.astimezone(UTC).isoformat(),
     )

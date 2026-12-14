@@ -293,6 +293,24 @@ def correlation_snapshots(
     return cast("list[SnapshotVector]", _lines(out))
 
 
+def correlation_snapshots_v2(
+    events: Path,
+    window_s: float = 60.0,
+    min_events: int = 1,
+    connect_instants: int = 40,
+    regular_instants: int = 25,
+) -> list[SnapshotVector]:
+    """The 31-feature T2 v2 correlation vector of every process incarnation `(pid, generation)`
+    at several instants of its life, computed over the correlated `EventBus` event set."""
+    out = _run(
+        ["snapshots-v2", "--events", str(events), "--window", repr(window_s)]
+        + ["--min-events", str(min_events)]
+        + ["--connect-instants", str(connect_instants)]
+        + ["--regular-instants", str(regular_instants)]
+    )
+    return cast("list[SnapshotVector]", _lines(out))
+
+
 def incarnation_records(
     events: Path,
     window_s: float | None = 60.0,
