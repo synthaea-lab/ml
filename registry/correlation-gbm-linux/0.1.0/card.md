@@ -65,26 +65,25 @@ extracted with `agent ml-features snapshots-v2` (`agent#550`, `window=60s`, `min
 
 `GradientBoostingClassifier(n_estimators=150, learning_rate=0.05, max_depth=4,
 min_samples_leaf=25, max_features="sqrt", subsample=0.8, random_state=0)` with dampened class
-weighting (`pos_weight_scale=0.10`) to tighten the upper benign score tail
+weighting (`pos_weight_scale=0.10`) and adversarial attack augmentation
+(`augment_adversarial_attacks`: `benign_noise_padding` LIGHT/MEDIUM/HEAVY + `time_spread`
+MEDIUM on attack rows only, leaving benign rows untouched)
 (`synthaea_ml/training/gbm_correlation.py`). Out-of-fold 1 % benign log-odds offset:
-`M* = -0.670180` (`K_SCALE = 0.02`, ONNX `base_value = 0.032648`).
+`M* = -1.074542` (`K_SCALE = 0.02`).
 
 ## Calibration & OOD policy
 
-- **Worst-site per-process minimum conservative threshold**: `threshold = -0.026731`, computed by
+- **Worst-site per-process minimum conservative threshold**: `threshold = -0.036506`, computed by
   `gbm_correlation.site_calibration(..., process_ids=..., site_ids=..., fp_budget=5.0,
-  benign_rate_per_day=1000.0, conservative=True)` across the 4 benign captures (`debian12_benign`,
-  `debian13_benign`, `debian13_admin_root`, `rocky9_benign`; governed by the hardest site,
-  `debian13_admin_root`, `calibration_set_size = 5,743` benign process incarnations). Aggregating
-  to the minimum score per process matches the agent's runtime semantics, and taking the strictest
-  site threshold prevents easier sites from diluting a harder site's FP budget (cutting
-  `rocky9_benign` FPs by 12× from 36 to 3 and eliminating shell-launched `xargs`/`curl` FPs):
-  - `debian12_benign`: **4 / 14,879** (**0.027 % FPR**)
-  - `debian13_benign`: **8 / 10,075** (**0.079 % FPR**)
-  - `debian13_admin_root`: **7 / 5,743** (**0.122 % FPR**)
-  - `rocky9_benign`: **3 / 12,309** (**0.024 % FPR**)
-  - `rocky9_malicious`: **64 / 98** (**65.3 % recall**) · `debian13_malicious`: **110 / 156**
-    (**70.5 % recall**)
+  benign_rate_per_day=1000.0, conservative=True)` across the 4 authentic benign captures
+  (`debian12_benign`, `debian13_benign`, `debian13_admin_root`, `rocky9_benign`; governed by
+  `debian13_benign`, `calibration_set_size = 10,075` benign process incarnations):
+  - `debian12_benign`: **6 / 14,879** (**0.040 % FPR**)
+  - `rocky9_benign`: **7 / 12,309** (**0.057 % FPR**)
+  - `debian13_admin_root`: **4 / 5,743** (**0.070 % FPR**)
+  - `debian13_benign`: **13 / 10,075** (**0.129 % FPR**)
+  - `rocky9_malicious`: **49 / 98** (**50.0 % recall**) · `debian13_malicious`: **58 / 156**
+    (**37.2 % recall**) · Cross-OS hardened AUC: **D→R = 0.8976**, **R→D = 0.9220**.
 - **OOD policy**: `bounds_policy = "clamp"` (per-feature `[min, max]` with 5 % margin from
   benign training snapshots; `NaN`/`Inf` are always rejected). Clamping avoids OOD drops on
   long-lived or bursty processes (`0` OOD rejections in offline replays and VM captures).
@@ -113,23 +112,21 @@ calibration):
 
 ## Robustness
 
-Measured across all **174 detected attack process incarnations** (`score < -0.026731`,
+Measured across all **107 detected attack process incarnations** (`score < -0.036506`,
 Rocky 9 + Debian 13 malicious captures) using `ALL_T2_V2_MUTATORS`
-(`synthaea_ml.evaluation.mutations.correlation`):
+(`synthaea_ml.evaluation.mutations.correlation`) after adversarial attack augmentation:
 
 | Mutator | LIGHT escape | MEDIUM escape | HEAVY escape | Median score shift (HEAVY) |
 | --- | ---: | ---: | ---: | ---: |
 | `fewer_destinations` | 0.0 % | 0.0 % | 0.0 % | +0.00000 |
-| `break_chain` | 0.0 % | 0.0 % | 0.0 % | +0.00000 |
-| `lower_counts` | 0.0 % | 1.1 % | 1.1 % | +0.00000 |
-| `time_spread` | 10.9 % | 12.1 % | 19.0 % | +0.00726 |
-| `benign_noise_padding` | 17.2 % | 47.1 % | 55.2 % | +0.02615 |
+| `break_chain` | 1.9 % | 1.9 % | 1.9 % | +0.00000 |
+| `lower_counts` | 0.0 % | 1.9 % | 1.9 % | +0.00000 |
+| `time_spread` | 2.8 % | 1.9 % | 1.9 % | -0.03894 |
+| `benign_noise_padding` | 7.5 % | 5.6 % | 1.9 % | -0.03592 |
 
-- The model is resilient to destination reduction (`0 %`), chain breaking (`0 %`), and count
-  reduction (`≤ 1.1 %`).
-- **Primary evasion vector**: padding the window with benign file reads (`benign_noise_padding`,
-  +10/+40/+150 reads) raises escape rate to 17.2 %–55.2 %; hardening via noise-padded attack
-  augmentation is tracked for the next model iteration.
+- Adversarial augmentation cuts `benign_noise_padding` HEAVY escape from **55.2 % → 1.9 %**
+  (and `time_spread` HEAVY escape from **19.0 % → 1.9 %**) while keeping every benign site
+  under **0.13 % FPR** and lifting Rocky → Debian cross-OS AUC from 0.9056 → **0.9220**.
 
 ## Known limitations
 

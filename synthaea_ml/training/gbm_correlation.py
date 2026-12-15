@@ -35,6 +35,12 @@ from synthaea_ml.calibration.calibrate_conformal import (
     calibrate_threshold_from_scores,
     compute_feature_bounds,
 )
+from synthaea_ml.evaluation.mutations.base import Intensity
+from synthaea_ml.evaluation.mutations.correlation import (
+    BenignNoisePaddingMutator,
+    TimeSpreadMutator,
+)
+from synthaea_ml.evaluation.mutations.prng import LCG
 from synthaea_ml.export import additive
 from synthaea_ml.feature_names import CORRELATION_FEATURE_NAMES, CORRELATION_V2_FEATURE_NAMES
 from synthaea_ml.registry.records import ConformalCalibration
@@ -93,6 +99,35 @@ def fold_of(groups: list[str], salt: int = 0, k: int = N_FOLDS) -> np.ndarray:
             for g in groups
         ]
     )
+
+
+def augment_adversarial_attacks(
+    X: np.ndarray,
+    y: np.ndarray,
+    *,
+    seed: int = 0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Augments attack (`y == 1`) rows with benign-noise-padded and time-spread variants.
+
+    Leaves benign rows (`y == 0`) untouched. Because `fit()` computes `base_ratio = n_neg / n_pos`,
+    total positive class weight stays balanced against benign traffic while hardening the trees
+    against `benign_noise_padding` and `time_spread` evasion.
+    """
+    atk_idx = np.flatnonzero(y == 1)
+    if len(atk_idx) == 0:
+        return X, y
+    noise_mut = BenignNoisePaddingMutator()
+    spread_mut = TimeSpreadMutator()
+    rng = LCG(seed=seed)
+    extra_rows: list[list[float]] = []
+    for idx in atk_idx:
+        rec = {"correlation_features": X[idx].tolist()}
+        for intensity in (Intensity.LIGHT, Intensity.MEDIUM, Intensity.HEAVY):
+            extra_rows.append(noise_mut.mutate(rec, intensity, rng)["correlation_features"])
+        extra_rows.append(spread_mut.mutate(rec, Intensity.MEDIUM, rng)["correlation_features"])
+    X_aug = np.vstack([X, np.asarray(extra_rows, dtype=np.float64)])
+    y_aug = np.concatenate([y, np.ones(len(extra_rows), dtype=y.dtype)])
+    return X_aug, y_aug
 
 
 def fit(

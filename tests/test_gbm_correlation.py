@@ -159,3 +159,16 @@ def test_site_calibration_worst_site_protects_harder_site(tmp_path) -> None:
     assert cal_worst.threshold < cal_pooled.threshold
     hard_scores = g.site_scores(blob, X_split[:hard_n])
     assert np.mean(hard_scores < cal_worst.threshold) <= 0.01 + 1.5 / hard_n
+
+
+def test_augment_adversarial_attacks_expands_only_positives() -> None:
+    from synthaea_ml.feature_names import CORRELATION_V2_FEATURE_NAMES
+
+    rng = np.random.default_rng(7)
+    X = np.abs(rng.normal(size=(20, len(CORRELATION_V2_FEATURE_NAMES))))
+    y = np.array([1, 1, 1] + [0] * 17)
+    X_aug, y_aug = g.augment_adversarial_attacks(X, y, seed=0)
+    assert len(X_aug) == len(X) + 3 * 4
+    assert int((y_aug == 0).sum()) == 17
+    assert int((y_aug == 1).sum()) == 3 + 12
+    np.testing.assert_array_equal(X_aug[:20], X)
