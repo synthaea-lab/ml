@@ -1,5 +1,5 @@
 {
-  "threshold": -0.026731424033641815,
+  "threshold": -0.03650560001842677,
   "bounds_policy": "clamp",
   "llr_gain": 20.0,
   "llr_max": 0.5,

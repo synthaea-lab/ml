@@ -1,16 +1,17 @@
 {
   "conformal_calibration": {
     "benign_baseline_rate": 1000.0,
-    "calibrated_at": "2026-12-15T10:34:28.043867+00:00",
-    "calibration_set_size": 5743,
+    "calibrated_at": "2026-12-15T14:27:58.472016+00:00",
+    "calibration_set_size": 10075,
     "fp_budget_per_endpoint_day": 1.25,
-    "threshold": -0.026731424033641815
+    "threshold": -0.03650560001842677
   },
   "dataset_versions": [],
   "extra": {
-    "agent_binary_ref": "agent#550 (d7ebf8a6)",
+    "agent_binary_ref": "agent#554",
     "attack_process_count": "254",
     "attack_snapshot_count": "931",
+    "augmented_attack_snapshot_count": "4655",
     "benign_process_count": "44031",
     "benign_snapshot_count": "162256",
     "bounds_policy": "clamp",
@@ -21,14 +22,15 @@
     "capture_sha256_debian13_malicious": "843e8b5f5fd36fdab79a4e59b238d442a8afd1b8ab04db3f7730c87d54833685",
     "capture_sha256_rocky9_benign": "c3763f42e7c4d6c30febf4101088bd8601133b4a298b847154859c3e2ec1aeff",
     "capture_sha256_rocky9_malicious": "f97ca8d55d6a6c5486df36cb43a1211bd810b9c8dd48bfc7c7835671a24f211d",
+    "cross_os_auc_debian_to_rocky": "0.8976",
+    "cross_os_auc_rocky_to_debian": "0.9220",
     "feature_schema": "correlation_v2 (31 EventBus features)",
     "llr_gain": "20.0",
     "llr_max": "0.5",
     "llr_min": "-0.25",
-    "m_star_oof_1pct": "-0.670180",
-    "onnx_parity_max_diff": "2.647e-08",
-    "pooled_threshold_prev": "-0.012005",
-    "provenance_note": "Trained on 6 lab captures (Debian 12/13 + admin-root + Rocky 9); raw captures are too large for git and are pinned by sha256 in extra."
+    "m_star_oof_1pct": "-1.074542",
+    "onnx_parity_max_diff": "2.179e-08",
+    "provenance_note": "Trained on 6 lab captures (Debian 12/13 + admin-root + Rocky 9) with adversarial attack augmentation; raw captures are pinned by sha256 in extra."
   },
   "feature_bounds": {
     "feature_names": [
@@ -132,6 +134,7 @@
     ]
   },
   "hyperparameters": {
+    "adversarial_augmentation": "benign_noise_padding(L,M,H)+time_spread(M)",
     "k_scale": 0.02,
     "learning_rate": 0.05,
     "max_depth": 4,
@@ -147,6 +150,6 @@
   "robustness_cards": [],
   "scenario_replays": [],
   "schema_version": 3,
-  "trained_at": "2026-12-15T08:19:08Z",
+  "trained_at": "2026-12-15T14:27:58Z",
   "training_script": "synthaea_ml/training/gbm_correlation.py"
 }
