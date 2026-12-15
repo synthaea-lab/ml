@@ -111,6 +111,26 @@ calibration):
   **0 OOD rejections**.
 - **Rocky 9 malicious (621,079 events)**: 230 `ML_BEHAVIOR`, **0 `BAYES`**, **0 OOD rejections**.
 
+## Robustness
+
+Measured across all **174 detected attack process incarnations** (`score < -0.026731`,
+Rocky 9 + Debian 13 malicious captures) using `ALL_T2_V2_MUTATORS`
+(`synthaea_ml.evaluation.mutations.correlation`):
+
+| Mutator | LIGHT escape | MEDIUM escape | HEAVY escape | Median score shift (HEAVY) |
+| --- | ---: | ---: | ---: | ---: |
+| `fewer_destinations` | 0.0 % | 0.0 % | 0.0 % | +0.00000 |
+| `break_chain` | 0.0 % | 0.0 % | 0.0 % | +0.00000 |
+| `lower_counts` | 0.0 % | 1.1 % | 1.1 % | +0.00000 |
+| `time_spread` | 10.9 % | 12.1 % | 19.0 % | +0.00726 |
+| `benign_noise_padding` | 17.2 % | 47.1 % | 55.2 % | +0.02615 |
+
+- The model is resilient to destination reduction (`0 %`), chain breaking (`0 %`), and count
+  reduction (`≤ 1.1 %`).
+- **Primary evasion vector**: padding the window with benign file reads (`benign_noise_padding`,
+  +10/+40/+150 reads) raises escape rate to 17.2 %–55.2 %; hardening via noise-padded attack
+  augmentation is tracked for the next model iteration.
+
 ## Known limitations
 
 - **Sigma-derived labels & single author**: attack labels come from Sigma rule alerts on lab
@@ -122,8 +142,8 @@ calibration):
   without local benign calibration; control-plane collection and automated `threshold` updates
   are pending.
 - **Linux only**: Windows and macOS feature parity, corpora, and evaluation remain to be built.
-- **No robustness card yet**: adversarial mutation evaluation on the 31-feature v2 vector is
-  pending.
+- **Noise-padding sensitivity**: see *Robustness* above (`benign_noise_padding` reaches 55.2 %
+  escape at heavy intensity).
 
 ## Parity fixtures
 
