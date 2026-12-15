@@ -10,7 +10,12 @@ distinct destinations never exceed the connections that remain.
 from collections.abc import Mapping
 from typing import Any
 
-from synthaea_ml.feature_names import CORRELATION_FEATURE_NAMES as FEATURE_NAMES
+from synthaea_ml.feature_names import (
+    CORRELATION_FEATURE_NAMES as FEATURE_NAMES,
+)
+from synthaea_ml.feature_names import (
+    CORRELATION_V2_FEATURE_NAMES as FEATURE_NAMES_V2,
+)
 
 from .base import Intensity, Mutator
 from .prng import LCG
@@ -19,15 +24,33 @@ _ACTIONS = ("spawn_count", "connect_count", "filewrite_count")
 _UNIQUES = ("unique_daddr_count", "unique_dport_count")
 
 
-def _vector(record: dict[str, Any]) -> dict[str, float]:
+def _vector(record: dict[str, Any]) -> tuple[list[str], dict[str, float]]:
     features = record.get("correlation_features")
-    if features is None or len(features) != len(FEATURE_NAMES):
+    if features is None:
         raise ValueError("record has no correlation vector")
-    return dict(zip(FEATURE_NAMES, features, strict=True))
+    if len(features) == len(FEATURE_NAMES):
+        names = FEATURE_NAMES
+    elif len(features) == len(FEATURE_NAMES_V2):
+        names = FEATURE_NAMES_V2
+    else:
+        raise ValueError(f"unsupported correlation vector width: {len(features)}")
+    return names, dict(zip(names, features, strict=True))
 
 
-def _record(record: dict[str, Any], vector: Mapping[str, float]) -> dict[str, Any]:
-    return {**record, "correlation_features": [float(vector[name]) for name in FEATURE_NAMES]}
+def _record(
+    record: dict[str, Any], names: list[str], vector: Mapping[str, float]
+) -> dict[str, Any]:
+    return {**record, "correlation_features": [float(vector[name]) for name in names]}
+
+
+def _sync_v2_derived(vector: dict[str, float]) -> None:
+    """Keep v2 derived features consistent with mutated v1 counters when present."""
+    if "external_dest_count" in vector:
+        vector["external_dest_count"] = min(
+            vector["external_dest_count"], vector["unique_daddr_count"]
+        )
+    if "event_rate_per_s" in vector:
+        vector["event_rate_per_s"] = vector["event_count"] / max(vector["span_s"], 1.0)
 
 
 def _keeping(vector: dict[str, float], percent: int) -> dict[str, float]:
@@ -52,13 +75,14 @@ class TimeSpreadMutator(Mutator):
     def mutate(self, record: dict[str, Any], intensity: Intensity, rng: LCG) -> dict[str, Any]:
         """See `Mutator.mutate`."""
         del rng  # deterministic
-        vector = _vector(record)
+        names, vector = _vector(record)
         percent = self._PERCENT[intensity]
         out = _keeping(vector, percent)
         # The other events (opens without write intent, flows) thin out the same way.
         other = vector["event_count"] - sum(vector[name] for name in _ACTIONS)
         out["event_count"] -= other - float(-(-int(other) * percent // 100))
-        return _record(record, out)
+        _sync_v2_derived(out)
+        return _record(record, names, out)
 
     def mutation_class_name(self) -> str:
         """The name recorded on the card."""
@@ -71,7 +95,7 @@ class FewerDestinationsMutator(Mutator):
     def mutate(self, record: dict[str, Any], intensity: Intensity, rng: LCG) -> dict[str, Any]:
         """See `Mutator.mutate`."""
         del rng  # deterministic
-        vector = _vector(record)
+        names, vector = _vector(record)
         for name in _UNIQUES:
             count = int(vector[name])
             if count > 1:
@@ -80,7 +104,8 @@ class FewerDestinationsMutator(Mutator):
                     Intensity.MEDIUM: (count + 1) // 2,
                     Intensity.HEAVY: 1,
                 }[intensity]
-        return _record(record, vector)
+        _sync_v2_derived(vector)
+        return _record(record, names, vector)
 
     def mutation_class_name(self) -> str:
         """The name recorded on the card."""
@@ -95,9 +120,9 @@ class BreakChainMutator(Mutator):
     def mutate(self, record: dict[str, Any], intensity: Intensity, rng: LCG) -> dict[str, Any]:
         """See `Mutator.mutate`."""
         del intensity
-        vector = _vector(record)
+        names, vector = _vector(record)
         if not all(vector[name] >= 1 for name in _ACTIONS):
-            return _record(record, vector)
+            return _record(record, names, vector)
         fewest = min(vector[name] for name in _ACTIONS)
         dropped = rng.choice([name for name in _ACTIONS if vector[name] == fewest])
         vector["event_count"] -= vector[dropped]
@@ -106,7 +131,8 @@ class BreakChainMutator(Mutator):
         if dropped == "connect_count":
             for name in _UNIQUES:
                 vector[name] = 0.0
-        return _record(record, vector)
+        _sync_v2_derived(vector)
+        return _record(record, names, vector)
 
     def mutation_class_name(self) -> str:
         """The name recorded on the card."""
@@ -121,11 +147,37 @@ class LowerCountsMutator(Mutator):
     def mutate(self, record: dict[str, Any], intensity: Intensity, rng: LCG) -> dict[str, Any]:
         """See `Mutator.mutate`."""
         del rng  # deterministic
-        return _record(record, _keeping(_vector(record), self._PERCENT[intensity]))
+        names, vector = _vector(record)
+        out = _keeping(vector, self._PERCENT[intensity])
+        _sync_v2_derived(out)
+        return _record(record, names, out)
 
     def mutation_class_name(self) -> str:
         """The name recorded on the card."""
         return "lower_counts"
+
+
+class BenignNoisePaddingMutator(Mutator):
+    """Pad the window with benign file reads (v2) to dilute behavioral ratios."""
+
+    _EXTRA_READS = {Intensity.LIGHT: 10.0, Intensity.MEDIUM: 40.0, Intensity.HEAVY: 150.0}
+
+    def mutate(self, record: dict[str, Any], intensity: Intensity, rng: LCG) -> dict[str, Any]:
+        """See `Mutator.mutate`."""
+        del rng  # deterministic
+        names, vector = _vector(record)
+        extra = self._EXTRA_READS[intensity]
+        vector["event_count"] += extra
+        if "fileread_count" in vector:
+            vector["fileread_count"] += extra
+        if "distinct_dirs_count" in vector:
+            vector["distinct_dirs_count"] += min(extra / 10.0, 8.0)
+        _sync_v2_derived(vector)
+        return _record(record, names, vector)
+
+    def mutation_class_name(self) -> str:
+        """The name recorded on the card."""
+        return "benign_noise_padding"
 
 
 ALL_T2_MUTATORS: tuple[Mutator, ...] = (
@@ -133,4 +185,9 @@ ALL_T2_MUTATORS: tuple[Mutator, ...] = (
     FewerDestinationsMutator(),
     BreakChainMutator(),
     LowerCountsMutator(),
+)
+
+ALL_T2_V2_MUTATORS: tuple[Mutator, ...] = (
+    *ALL_T2_MUTATORS,
+    BenignNoisePaddingMutator(),
 )
