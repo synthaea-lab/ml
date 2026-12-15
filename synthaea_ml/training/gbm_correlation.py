@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 import pickle
+from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -229,10 +230,38 @@ def conservative_fp_budget(
     return alpha_safe * benign_rate_per_day
 
 
-def site_calibration(
+def aggregate_process_min_scores(
+    scores: np.ndarray,
+    process_ids: Sequence[Hashable],
+) -> np.ndarray:
+    """Reduces per-snapshot scores to one score per process: the lowest (most anomalous) score.
+
+    Matches the agent's runtime semantics: a process incarnation is flagged if *any* scored
+    snapshot falls below `threshold`, so its effective decision score is `min(scores)` over its
+    snapshots.
+    """
+    flat = np.asarray(scores, dtype=np.float64).ravel()
+    if len(flat) != len(process_ids):
+        raise ValueError(
+            f"scores length ({len(flat)}) must match process_ids length ({len(process_ids)})"
+        )
+    if len(flat) == 0:
+        return np.empty(0, dtype=np.float64)
+    min_by_proc: dict[Hashable, float] = {}
+    for pid, score in zip(process_ids, flat, strict=True):
+        val = float(score)
+        prev = min_by_proc.get(pid)
+        if prev is None or val < prev:
+            min_by_proc[pid] = val
+    return np.fromiter(min_by_proc.values(), dtype=np.float64, count=len(min_by_proc))
+
+
+def site_calibration(  # noqa: PLR0913
     onnx_bytes: bytes,
     X_benign: np.ndarray,
     *,
+    process_ids: Sequence[Hashable] | None = None,
+    site_ids: Sequence[Hashable] | None = None,
     fp_budget: float = 5.0,
     benign_rate_per_day: float = 1000.0,
     conservative: bool = True,
@@ -240,12 +269,48 @@ def site_calibration(
     """The site's threshold: the same budget rule as the isolation forest (`calibrate_threshold`).
 
     `fp_budget` 5 per endpoint per day over 1000 benign events a day is 0.5 % of the site's benign
-    samples flagged. When `conservative=True` (default), applies a finite-sample safety margin so
-    out-of-sample FPR stays at or below the target budget. The threshold is written as the metadata
-    `threshold` of the site's copy of the model; the ONNX graph itself is not changed, so one model
-    serves every site.
+    samples flagged. When `process_ids` is provided, snapshots are first aggregated to the minimum
+    score per process incarnation so the calibrated threshold enforces the FP budget at the process
+    level (matching the agent's `ML_BEHAVIOR` / belief semantics). When `site_ids` is also provided
+    for a multi-site combined model, each site is calibrated independently and the strictest
+    (lowest) threshold is returned so an easy site cannot dilute a harder site's FP budget. When
+    `conservative=True` (default), applies a finite-sample safety margin so out-of-sample FPR stays
+    at or below the target budget. The threshold is written as the metadata `threshold` of the
+    site's copy of the model; the ONNX graph itself is not changed, so one model serves every site.
     """
     scores = site_scores(onnx_bytes, X_benign)
+    if site_ids is not None:
+        if len(site_ids) != len(scores):
+            raise ValueError(
+                f"site_ids length ({len(site_ids)}) must match X_benign rows ({len(scores)})"
+            )
+        if process_ids is not None and len(process_ids) != len(scores):
+            raise ValueError(
+                f"process_ids length ({len(process_ids)}) must match X_benign rows ({len(scores)})"
+            )
+        by_site: dict[Hashable, list[int]] = {}
+        for idx, sid in enumerate(site_ids):
+            by_site.setdefault(sid, []).append(idx)
+        worst: ConformalCalibration | None = None
+        for indices in by_site.values():
+            site_sc = scores[indices]
+            if process_ids is not None:
+                site_pids = [process_ids[i] for i in indices]
+                site_sc = aggregate_process_min_scores(site_sc, site_pids)
+            eff = (
+                conservative_fp_budget(fp_budget, benign_rate_per_day, len(site_sc))
+                if conservative
+                else fp_budget
+            )
+            cal = calibrate_threshold_from_scores(site_sc, eff, benign_rate_per_day)
+            if worst is None or cal.threshold < worst.threshold:
+                worst = cal
+        if worst is None:
+            raise ValueError("site_ids must not be empty")
+        return worst
+
+    if process_ids is not None:
+        scores = aggregate_process_min_scores(scores, process_ids)
     effective_budget = (
         conservative_fp_budget(fp_budget, benign_rate_per_day, len(scores))
         if conservative
