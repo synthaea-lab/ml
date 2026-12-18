@@ -172,3 +172,61 @@ def test_augment_adversarial_attacks_expands_only_positives() -> None:
     assert int((y_aug == 0).sum()) == 17
     assert int((y_aug == 1).sum()) == 3 + 12
     np.testing.assert_array_equal(X_aug[:20], X)
+
+
+def test_filter_startup_attack_snapshots_drops_zero_signal_attacks_only() -> None:
+    from synthaea_ml.feature_names import CORRELATION_V2_FEATURE_NAMES
+
+    idx = {name: i for i, name in enumerate(CORRELATION_V2_FEATURE_NAMES)}
+    X = np.zeros((4, len(CORRELATION_V2_FEATURE_NAMES)), dtype=np.float64)
+    # Row 0: benign startup-only python3 (must be kept).
+    X[0, idx["comm_is_interpreter"]] = 1.0
+    X[0, idx["parent_is_shell"]] = 1.0
+    X[0, idx["sensitive_path_count"]] = 1.0  # /etc/ld.so.cache at startup
+    # Row 1: attack startup-only python3 with no behavioral signal (must be dropped).
+    X[1] = X[0]
+    # Row 2: attack with connect_count > 0 (must be kept).
+    X[2] = X[0]
+    X[2, idx["connect_count"]] = 1.0
+    # Row 3: attack with sensitive_path_count >= 2 (must be kept).
+    X[3] = X[0]
+    X[3, idx["sensitive_path_count"]] = 2.0
+
+    y = np.array([0, 1, 1, 1])
+    X_f, y_f = g.filter_startup_attack_snapshots(X, y)
+    assert len(X_f) == 3
+    np.testing.assert_array_equal(y_f, [0, 1, 1])
+    assert X_f[1, idx["connect_count"]] == 1.0
+    assert X_f[2, idx["sensitive_path_count"]] == 2.0
+
+    # v1 (8-feature) width is also supported.
+    X_v1 = np.zeros((3, 8), dtype=np.float64)
+    X_v1[1, 1] = 1.0  # connect_count
+    X_v1[2, 5] = 1.0  # has_full_chain
+    np.testing.assert_array_equal(g.has_behavioral_signal(X_v1), [False, True, True])
+
+
+def test_compute_benign_site_weights_boosts_small_sites_and_normalizes_mean() -> None:
+    y = np.array([0] * 100 + [0] * 4 + [1] * 10)
+    site_ids = ["large"] * 100 + ["small_dev"] * 4 + ["atk"] * 10
+    w = g.compute_benign_site_weights(y, site_ids, power=0.5, max_boost=20.0)
+    # Benign mean weight stays 1.0; small site gets strictly higher weight than large site.
+    assert abs(float(w[y == 0].mean()) - 1.0) < 1e-9
+    assert w[100] > w[0]
+    # Attack rows stay at placeholder 1.0 (class weighting is applied in fit()).
+    np.testing.assert_allclose(w[y == 1], 1.0)
+
+    # Boosting a small benign site lowers its predicted attack logits vs unweighted fit().
+    rng = np.random.default_rng(8)
+    X_large = rng.normal(loc=-2.0, scale=0.3, size=(300, 8))
+    X_small_ben = rng.normal(loc=1.5, scale=0.2, size=(12, 8))
+    X_atk = rng.normal(loc=1.6, scale=0.2, size=(40, 8))
+    X_syn = np.vstack([X_large, X_small_ben, X_atk])
+    y_syn = np.array([0] * 300 + [0] * 12 + [1] * 40)
+    sids = ["large"] * 300 + ["small_dev"] * 12 + ["atk"] * 40
+
+    m_unweighted = g.fit(X_syn, y_syn, seed=0)
+    m_weighted = g.fit(X_syn, y_syn, seed=0, site_ids=sids, site_weight_power=1.0)
+    assert float(g.logits(m_weighted, X_small_ben).mean()) < float(
+        g.logits(m_unweighted, X_small_ben).mean()
+    )
