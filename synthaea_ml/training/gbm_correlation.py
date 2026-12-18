@@ -57,6 +57,104 @@ MIN_SAMPLES_LEAF = 25
 MAX_FEATURES = "sqrt"
 POS_WEIGHT_SCALE = 0.10  # dampens 1:1 class up-weighting to tighten the upper benign score tail
 SUBSAMPLE = 0.8
+SITE_WEIGHT_POWER = 0.5
+MAX_SITE_BOOST = 20.0
+
+_V2_IDX = {name: i for i, name in enumerate(CORRELATION_V2_FEATURE_NAMES)}
+_V1_IDX = {name: i for i, name in enumerate(CORRELATION_FEATURE_NAMES)}
+
+
+def has_behavioral_signal(X: np.ndarray) -> np.ndarray:
+    """Boolean mask of snapshots exhibiting at least one behavioral signal beyond process startup.
+
+    Early `snapshots-v2` rows taken at `event_count = 3..6` right after `exec` + shared-library
+    reads (including `/etc/ld.so.cache`, which increments `sensitive_path_count` by 1) contain no
+    behavioral evidence yet. Filtering those startup-only rows out of the attack class prevents
+    the GBM from learning that launching an interpreter from a shell is itself malicious.
+    """
+    arr = np.asarray(X, dtype=np.float64)
+    if arr.ndim != 2:
+        raise ValueError(f"X must be 2-dimensional, got shape {arr.shape}")
+    width = arr.shape[1]
+    if width == len(CORRELATION_V2_FEATURE_NAMES):
+        mask = (
+            (arr[:, _V2_IDX["connect_count"]] > 0.0)
+            | (arr[:, _V2_IDX["filewrite_count"]] > 0.0)
+            | (arr[:, _V2_IDX["udp_send_count"]] > 0.0)
+            | (arr[:, _V2_IDX["dns_query_count"]] > 0.0)
+            | (arr[:, _V2_IDX["img_in_tmp"]] > 0.0)
+            | (arr[:, _V2_IDX["paths_in_tmp_count"]] > 0.0)
+            | (arr[:, _V2_IDX["hidden_file_count"]] > 0.0)
+            | (arr[:, _V2_IDX["parent_is_webserver"]] > 0.0)
+            | (arr[:, _V2_IDX["sensitive_path_count"]] >= 2.0)
+        )
+        return np.asarray(mask, dtype=bool)
+    if width == len(CORRELATION_FEATURE_NAMES):
+        mask = (
+            (arr[:, _V1_IDX["connect_count"]] > 0.0)
+            | (arr[:, _V1_IDX["filewrite_count"]] > 0.0)
+            | (arr[:, _V1_IDX["has_full_chain"]] > 0.0)
+        )
+        return np.asarray(mask, dtype=bool)
+    raise ValueError(f"unsupported correlation feature width: {width}")
+
+
+def filter_startup_attack_snapshots(
+    X: np.ndarray,
+    y: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Drops zero-signal startup snapshots from the attack class while keeping all benign rows."""
+    arr_x = np.asarray(X, dtype=np.float64)
+    arr_y = np.asarray(y)
+    if len(arr_x) != len(arr_y):
+        raise ValueError(f"X length ({len(arr_x)}) must match y length ({len(arr_y)})")
+    keep = (arr_y == 0) | has_behavioral_signal(arr_x)
+    return arr_x[keep], arr_y[keep]
+
+
+def compute_benign_site_weights(
+    y: np.ndarray,
+    site_ids: Sequence[Hashable],
+    *,
+    power: float = SITE_WEIGHT_POWER,
+    max_boost: float = MAX_SITE_BOOST,
+) -> np.ndarray:
+    """Computes per-row benign weights balanced across sites (mean 1.0 over benign rows).
+
+    Prevents small interactive/dev-CI benign captures from being drowned out by large
+    background-daemon captures. Positive rows (`y == 1`) receive placeholder weight `1.0`
+    so callers can apply class weighting independently.
+    """
+    arr_y = np.asarray(y)
+    if len(arr_y) != len(site_ids):
+        raise ValueError(f"site_ids length ({len(site_ids)}) must match y length ({len(arr_y)})")
+    if power < 0.0 or not math.isfinite(power):
+        raise ValueError(f"power must be finite and >= 0, got {power}")
+    if max_boost < 1.0 or not math.isfinite(max_boost):
+        raise ValueError(f"max_boost must be finite and >= 1, got {max_boost}")
+
+    weights = np.ones(len(arr_y), dtype=np.float64)
+    ben_indices = np.flatnonzero(arr_y == 0)
+    if len(ben_indices) == 0 or power == 0.0:
+        return weights
+
+    counts: dict[Hashable, int] = {}
+    for idx in ben_indices:
+        sid = site_ids[int(idx)]
+        counts[sid] = counts.get(sid, 0) + 1
+    median_count = float(np.median(list(counts.values())))
+    ben_w = np.array(
+        [
+            min(max_boost, (median_count / counts[site_ids[int(idx)]]) ** power)
+            for idx in ben_indices
+        ],
+        dtype=np.float64,
+    )
+    mean_w = float(ben_w.mean())
+    if mean_w > 0.0:
+        ben_w = ben_w / mean_w
+    weights[ben_indices] = ben_w
+    return weights
 
 
 @dataclass(frozen=True)
@@ -130,16 +228,26 @@ def augment_adversarial_attacks(
     return X_aug, y_aug
 
 
-def fit(
+def fit(  # noqa: PLR0913
     X: np.ndarray,
     y: np.ndarray,
     seed: int = 0,
     *,
     pos_weight_scale: float = POS_WEIGHT_SCALE,
+    site_ids: Sequence[Hashable] | None = None,
+    site_weight_power: float = SITE_WEIGHT_POWER,
+    max_site_boost: float = MAX_SITE_BOOST,
 ) -> GradientBoostingClassifier:
     """Precision-oriented log-loss boosting with leaf, feature, and subsampling regularization."""
     base_ratio = (y == 0).sum() / max((y == 1).sum(), 1)
-    w = np.where(y == 1, max(1.0, base_ratio * pos_weight_scale), 1.0)
+    pos_weight = max(1.0, base_ratio * pos_weight_scale)
+    if site_ids is not None:
+        ben_w = compute_benign_site_weights(
+            y, site_ids, power=site_weight_power, max_boost=max_site_boost
+        )
+        w = np.where(y == 1, pos_weight, ben_w)
+    else:
+        w = np.where(y == 1, pos_weight, 1.0)
     min_leaf = min(MIN_SAMPLES_LEAF, max(1, int((y == 1).sum()) // 5))
     model = GradientBoostingClassifier(
         n_estimators=N_ESTIMATORS,
@@ -158,13 +266,20 @@ def logits(model: GradientBoostingClassifier, X: np.ndarray) -> np.ndarray:
     return np.asarray(model.decision_function(X), dtype=np.float64)
 
 
-def out_of_fold_benign_logits(ds: Dataset) -> np.ndarray:
+def out_of_fold_benign_logits(
+    ds: Dataset,
+    *,
+    balance_sites: bool = False,
+) -> np.ndarray:
     """Benign log-odds from models that never saw that benign block: the honest calibration sample."""
     folds = fold_of(ds.groups)
     out = []
     for k in range(N_FOLDS):
         tr, te = folds != k, folds == k
-        model = fit(ds.X[tr], ds.y[tr])
+        tr_sites = (
+            [s for s, keep in zip(ds.sources, tr, strict=True) if keep] if balance_sites else None
+        )
+        model = fit(ds.X[tr], ds.y[tr], site_ids=tr_sites)
         benign_te = te & (ds.y == 0)
         out.append(logits(model, ds.X[benign_te]))
     return np.concatenate(out)
