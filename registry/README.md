@@ -32,6 +32,7 @@ re-verifies the dataset and scenario hashes its record names. With
 | [`correlation-iforest-linux`](correlation-iforest-linux/0.1.0/card.md) | 0.1.0 | T2 | Baseline (Isolation Forest, 8 features) |
 | [`correlation-gbm-linux`](correlation-gbm-linux/0.1.0/card.md) | 0.1.0 | T2 | Supervised v2 (Additive GBM, 31 features, 6 captures) |
 | [`correlation-gbm-linux`](correlation-gbm-linux/0.2.0/card.md) | 0.2.0 | T2 | Supervised v2 (Additive GBM, 31 features, 9 captures / 4 OSes) |
+| [`correlation-gbm-linux`](correlation-gbm-linux/0.3.0/card.md) | 0.3.0 | T2 | Supervised v2 (Additive GBM, 31 features, startup-filtered & site-balanced) |
 
 Both predate the evaluation gates and hold only `model.onnx` and `card.md`. They serve as
 verification inputs and do not meet the ship criteria.
