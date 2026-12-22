@@ -178,26 +178,30 @@ def test_filter_startup_attack_snapshots_drops_zero_signal_attacks_only() -> Non
     from synthaea_ml.feature_names import CORRELATION_V2_FEATURE_NAMES
 
     idx = {name: i for i, name in enumerate(CORRELATION_V2_FEATURE_NAMES)}
-    X = np.zeros((4, len(CORRELATION_V2_FEATURE_NAMES)), dtype=np.float64)
+    X = np.zeros((5, len(CORRELATION_V2_FEATURE_NAMES)), dtype=np.float64)
     # Row 0: benign startup-only python3 (must be kept).
     X[0, idx["comm_is_interpreter"]] = 1.0
     X[0, idx["parent_is_shell"]] = 1.0
     X[0, idx["sensitive_path_count"]] = 1.0  # /etc/ld.so.cache at startup
     # Row 1: attack startup-only python3 with no behavioral signal (must be dropped).
     X[1] = X[0]
-    # Row 2: attack with connect_count > 0 (must be kept).
+    # Row 2: attack with only NSS/PAM startup reads (sensitive_path_count == 2, fw <= 1) (dropped).
     X[2] = X[0]
-    X[2, idx["connect_count"]] = 1.0
-    # Row 3: attack with sensitive_path_count >= 2 (must be kept).
+    X[2, idx["sensitive_path_count"]] = 2.0
+    X[2, idx["filewrite_count"]] = 1.0
+    # Row 3: attack with connect_count > 0 (must be kept).
     X[3] = X[0]
-    X[3, idx["sensitive_path_count"]] = 2.0
+    X[3, idx["connect_count"]] = 1.0
+    # Row 4: attack with sensitive_path_count >= 3 (must be kept).
+    X[4] = X[0]
+    X[4, idx["sensitive_path_count"]] = 3.0
 
-    y = np.array([0, 1, 1, 1])
+    y = np.array([0, 1, 1, 1, 1])
     X_f, y_f = g.filter_startup_attack_snapshots(X, y)
     assert len(X_f) == 3
     np.testing.assert_array_equal(y_f, [0, 1, 1])
     assert X_f[1, idx["connect_count"]] == 1.0
-    assert X_f[2, idx["sensitive_path_count"]] == 2.0
+    assert X_f[2, idx["sensitive_path_count"]] == 3.0
 
     # v1 (8-feature) width is also supported.
     X_v1 = np.zeros((3, 8), dtype=np.float64)

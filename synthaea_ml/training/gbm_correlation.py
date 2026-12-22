@@ -68,9 +68,10 @@ def has_behavioral_signal(X: np.ndarray) -> np.ndarray:
     """Boolean mask of snapshots exhibiting at least one behavioral signal beyond process startup.
 
     Early `snapshots-v2` rows taken at `event_count = 3..6` right after `exec` + shared-library
-    reads (including `/etc/ld.so.cache`, which increments `sensitive_path_count` by 1) contain no
-    behavioral evidence yet. Filtering those startup-only rows out of the attack class prevents
-    the GBM from learning that launching an interpreter from a shell is itself malicious.
+    and NSS/PAM reads (e.g. `/etc/ld.so.cache` + `/etc/passwd`, giving `sensitive_path_count = 2`
+    and `filewrite_count <= 1`) contain no behavioral attack evidence yet. Filtering those
+    startup-only rows out of the attack class prevents the GBM from learning that launching an
+    interpreter or reading standard system files from a shell is itself malicious.
     """
     arr = np.asarray(X, dtype=np.float64)
     if arr.ndim != 2:
@@ -79,14 +80,14 @@ def has_behavioral_signal(X: np.ndarray) -> np.ndarray:
     if width == len(CORRELATION_V2_FEATURE_NAMES):
         mask = (
             (arr[:, _V2_IDX["connect_count"]] > 0.0)
-            | (arr[:, _V2_IDX["filewrite_count"]] > 0.0)
+            | (arr[:, _V2_IDX["filewrite_count"]] >= 2.0)
             | (arr[:, _V2_IDX["udp_send_count"]] > 0.0)
             | (arr[:, _V2_IDX["dns_query_count"]] > 0.0)
             | (arr[:, _V2_IDX["img_in_tmp"]] > 0.0)
             | (arr[:, _V2_IDX["paths_in_tmp_count"]] > 0.0)
             | (arr[:, _V2_IDX["hidden_file_count"]] > 0.0)
             | (arr[:, _V2_IDX["parent_is_webserver"]] > 0.0)
-            | (arr[:, _V2_IDX["sensitive_path_count"]] >= 2.0)
+            | (arr[:, _V2_IDX["sensitive_path_count"]] >= 3.0)
         )
         return np.asarray(mask, dtype=bool)
     if width == len(CORRELATION_FEATURE_NAMES):
