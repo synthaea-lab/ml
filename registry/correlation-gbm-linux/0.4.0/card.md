@@ -21,6 +21,8 @@
      exfil, and `pwrite`/`writev`+exfil).
    - Added `test-3os-20261217` (Debian 13, Fedora 43, Rocky 9) while holding out
      `test-full-20261218` completely out-of-sample.
+   - Training totals: `180,725` benign snapshots across `49,420` processes; `3,339` filtered
+     attack snapshots across `1,596` processes.
 3. **Out-of-sample 3-OS improvement (`test-full-20261218`)**:
    - **Benign**: **0 / 4,047 (0.000 % FPR)** across 38 unseen benign scenario runs (`min = -0.040449`).
    - **Attack scenario recall** (vs `0.3.0`):
@@ -31,7 +33,7 @@
 ## Calibration & OOD policy
 
 - **Worst-site per-process minimum conservative threshold (`fp_budget = 3.0`)**:
-  `threshold = -0.041932` (`M* = -0.706154`, `K_SCALE = 0.02`, `bounds_policy = "clamp"`,
+  `threshold = -0.041932` (`M* = -0.706358`, `K_SCALE = 0.02`, `bounds_policy = "clamp"`,
   `calibration_set_size = 2,724`).
 
 ## Robustness
@@ -50,6 +52,7 @@ Measured across **249 detected attack snapshots** on unseen `test-full-20261218`
 ## Known limitations
 
 - **Linux only**: Windows and macOS feature parity, corpora, and models remain to be built.
-- **Single-exec / zero-behavior commands**: pure command-line attacks that perform no network,
-  file-write, `/tmp`, or multi-sensitive-path behavior are intentionally left to Layer 1 / Sigma
-  rules rather than T2 behavioral correlation.
+- **Single-exec / minimal-behavior commands**: pure command-line attacks or single-write
+  commands (`filewrite_count <= 1`, `sensitive_path_count <= 2`, and no network, `/tmp`,
+  hidden-file, or webserver-parent signal) are excluded from T2 training and intentionally left
+  to Layer 1 / Sigma rules rather than T2 behavioral correlation.
